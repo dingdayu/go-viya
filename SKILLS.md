@@ -79,8 +79,6 @@ rules live in `AGENTS.md`; detailed constraints live in `docs/`.
 - `go test -race -cover ./...`: required unit-test baseline (race detection
   and coverage are always enabled).
 - `git diff --check`: required whitespace check for documentation-only changes.
-- `goreleaser check`: validate release configuration when preparing releases
-  and GoReleaser is available.
 - `go run golang.org/x/exp/cmd/gorelease@latest -base=latest`: check public Go
   API compatibility after the first public tag exists.
 - Test assertions use `github.com/stretchr/testify` (assert, require) for new

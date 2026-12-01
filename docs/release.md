@@ -1,18 +1,54 @@
 # Release Engineering
 
-This project uses semantic versioning, release-please-compatible commit
-messages, release-please configuration for version and changelog automation, and
-GoReleaser for GitHub Release creation.
+This project uses semantic versioning and release-please-compatible commit
+messages. Release Please maintains the version, the changelog, and the GitHub
+Release. A Go module is published by its tag, so no build or upload step is
+needed.
+
+## Release Pipeline
+
+`release-please.yml` opens and updates the release pull request and creates the
+release tag. Merging that pull request is the release: Release Please writes the
+tag, the GitHub Release, and `CHANGELOG.md`. Nothing is built or uploaded.
+
+A Go module is published by its tag. `proxy.golang.org` indexes the tag on the
+first request, and downstream users pick it up with `go get`:
+
+```bash
+go get github.com/dingdayu/go-viya@v0.9.0
+```
+
+If Release Please cannot run, publish a tag by hand on the release commit and
+copy the matching `CHANGELOG.md` section into the release notes. Say in the notes
+that the release was made by hand.
+
+## Release Pull Request Checks
+
+Release Please runs with the built-in `GITHUB_TOKEN`. GitHub does not start
+workflow runs for events that token creates, so the release pull request shows its
+checks as waiting: a maintainer approves the run once with **Approve and run**,
+and the CI jobs then complete normally. That is the only manual step in a release.
+
+A personal access token or a GitHub App token would remove that step by making the
+pull request look like a human's. Both add a long-lived credential to store and
+rotate, and the release pull request only changes `CHANGELOG.md` and
+`.release-please-manifest.json`, so the run is a formality rather than a gate.
+Revisit this if releases become frequent enough that the approval is a nuisance,
+or if required checks make an unapproved run block a release.
 
 ## Release Notes
 
-Format user-facing changes for GitHub Releases using these categories:
+Release Please derives the release notes from the commit titles on `main` and
+writes the same content to `CHANGELOG.md`, so the file and the GitHub Release
+never disagree. Both are edited only through the release pull request.
 
-- Added: new API or capability.
-- Changed: behavior changes that users may notice.
-- Fixed: bug fixes.
-- Deprecated: API that remains available but should be avoided.
-- Removed: breaking changes, only for major versions.
+Sections come from `changelog-sections` in `release-please-config.json`: features,
+bug fixes, performance improvements, reverts, refactoring, and maintenance.
+`docs:` and `test:` commits are left out. Dependency updates appear under
+maintenance; drop the `chore` section from the configuration to hide them.
+
+Pull requests are squash-merged, so the pull request title is the commit title
+Release Please reads. A vague title becomes a vague entry in the notes.
 
 ## Commit Message Rules
 
@@ -74,12 +110,10 @@ chore: miscellaneous cleanup
 
 ## Release Validation
 
-For release preparation, validate release configuration when GoReleaser is
-available:
-
-```bash
-goreleaser check
-```
+A release is tagged from a commit that already passed CI, so no build step
+validates it. Before merging a release pull request, check the version, the
+changelog wording, and that the diff touches only `CHANGELOG.md` and
+`.release-please-manifest.json`.
 
 After the first public tag exists, use Go module compatibility checks before
 tagging a release:
@@ -90,3 +124,31 @@ go run golang.org/x/exp/cmd/gorelease@latest -base=latest
 
 `gorelease` may fail before the first public version exists; do not treat that
 as a project failure before an initial release.
+
+## Version Policy
+
+- Below `v1.0.0`, `feat` bumps the minor version and `fix` bumps the patch version.
+- From `v1.0.0` on, a breaking change bumps the major version.
+- A `v2.0.0` release requires the module path to become
+  `github.com/dingdayu/go-viya/v2` first; Go rejects a major version that does not
+  match the module path.
+- To withdraw a release, add `retract vX.Y.Z` to `go.mod` and publish a new patch.
+  Deleting a tag does not withdraw a version the module proxy already cached.
+
+## When to Reintroduce GoReleaser
+
+This repository ships a library, so a tag is the whole release and GoReleaser has
+nothing to build. There is no `.goreleaser.yaml` and no release workflow by
+design. GoReleaser becomes useful again when a tag can no longer deliver what
+users need:
+
+- A binary is released, for example `examples/viya-cli` or anything under `cmd/`.
+  GoReleaser then owns the platform matrix, archives, and checksums.
+- Artifacts move somewhere other than the GitHub Release: a Homebrew tap, a
+  container image, or a package registry.
+- Release notes have to come from something other than Conventional Commits.
+
+Reintroducing it also means choosing one publisher again: either Release Please
+creates the tag and calls a GoReleaser workflow, or a maintainer pushes the tag
+and a tag-triggered GoReleaser publishes it. Two publishers for one tag race on
+the same release and leave it half-published.
