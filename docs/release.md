@@ -139,6 +139,16 @@ go run golang.org/x/exp/cmd/gorelease@latest -base=latest
 `gorelease` may fail before the first public version exists; do not treat that
 as a project failure before an initial release.
 
+## Version Policy
+
+- Below `v1.0.0`, `feat` bumps the minor version and `fix` bumps the patch version.
+- From `v1.0.0` on, a breaking change bumps the major version.
+- A `v2.0.0` release requires the module path to become
+  `github.com/dingdayu/go-viya/v2` first; Go rejects a major version that does not
+  match the module path.
+- To withdraw a release, add `retract vX.Y.Z` to `go.mod` and publish a new patch.
+  Deleting a tag does not withdraw a version the module proxy already cached.
+
 ## When to Reintroduce GoReleaser
 
 This repository ships a library, so a tag is the whole release and GoReleaser has
