@@ -44,10 +44,12 @@ Releases from commits merged to `main`.
 
 1. Merge changes with Conventional Commit messages.
 2. Review and merge the Release Please pull request.
-3. The Release Please workflow creates the tag and GitHub Release.
-4. The same workflow runs GoReleaser when a release is created.
+3. The Release Please workflow creates the tag and the GitHub Release.
+4. Nothing is built or uploaded: a Go module is published by its tag, and the
+   module proxy picks it up on first request.
 
-The manual GoReleaser workflow remains available for explicitly pushed tags.
+If release automation is unavailable, tag the release commit by hand and copy the
+matching `CHANGELOG.md` section into the release notes.
 
 ## Compatibility
 

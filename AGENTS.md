@@ -31,8 +31,8 @@ Read these documents according to the task scope:
   observability rules, and local verification.
 - `docs/api-design.md`: exported API style, compatibility rules, endpoint helper
   conventions, and SAS Viya REST modeling.
-- `docs/release.md`: release notes, Conventional Commits, release-please,
-  GoReleaser, and Go module compatibility checks.
+- `docs/release.md`: release notes, Conventional Commits, release-please, and
+  Go module compatibility checks.
 - `examples/viya-cli/SKILLS.md`: agent workflow for the `viya-cli` example.
 
 ## Open Source Quality Bar
@@ -85,12 +85,8 @@ shared client changes, also run:
 go test -race ./...
 ```
 
-For release preparation, also validate release configuration when GoReleaser is
-available:
-
-```bash
-goreleaser check
-```
+For release preparation, check the release pull request diff and run the Go
+module compatibility check described in `docs/release.md`.
 
 ## Completion Report
 

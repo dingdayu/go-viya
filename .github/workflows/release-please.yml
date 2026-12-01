@@ -21,9 +21,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HAS_APP: ${{ vars.RELEASE_PLEASE_APP_CLIENT_ID != '' }}
-    outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
 
     steps:
       - name: Create GitHub App token
@@ -39,7 +36,6 @@ jobs:
         run: echo "::warning title=Release Please::GitHub App credentials are not configured; release pull requests will not trigger CI."
 
       - name: Release Please
-        id: release
         uses: googleapis/release-please-action@v5
         with:
           # A GitHub App token makes release PR updates trigger CI without manual
@@ -48,13 +44,3 @@ jobs:
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-
-  publish:
-    name: Publish release assets
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
-    permissions:
-      contents: write
-    uses: ./.github/workflows/release.yml
-    with:
-      tag: ${{ needs.release-please.outputs.tag_name }}

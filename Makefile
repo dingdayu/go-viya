@@ -1,4 +1,4 @@
-.PHONY: fmt vet test race tidy check release-check release-snapshot
+.PHONY: fmt vet test race tidy check release-check
 
 fmt:
 	gofmt -w .
@@ -18,8 +18,4 @@ tidy:
 check: fmt tidy vet test
 
 release-check:
-	goreleaser check
 	go run golang.org/x/exp/cmd/gorelease@latest -base=latest
-
-release-snapshot:
-	goreleaser release --snapshot --clean
