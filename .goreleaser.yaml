@@ -25,4 +25,6 @@ release:
     owner: dingdayu
     name: go-viya
   prerelease: auto
-  mode: replace
+  # Release Please writes the release notes; keep them instead of replacing
+  # them with the GoReleaser changelog.
+  mode: keep-existing

@@ -13,6 +13,10 @@ publishes the release assets. A tag push does not start `release.yml` on its own
 so exactly one publish job runs per release; use `workflow_dispatch` on the
 Release workflow to republish an existing tag.
 
+GoReleaser keeps the release notes written by Release Please
+(`release.mode: keep-existing`) instead of replacing them with its own
+changelog.
+
 ## Release Please Credentials
 
 Release Please runs as a GitHub App so the release pull request it opens starts
