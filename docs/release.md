@@ -4,6 +4,15 @@ This project uses semantic versioning, release-please-compatible commit
 messages, release-please configuration for version and changelog automation, and
 GoReleaser for GitHub Release creation.
 
+## Release Pipeline
+
+`release-please.yml` opens and updates the release pull request and creates the
+release tag. When a release is created, it calls `release.yml` as a reusable
+workflow, which runs the tests, validates the GoReleaser configuration, and
+publishes the release assets. A tag push does not start `release.yml` on its own,
+so exactly one publish job runs per release; use `workflow_dispatch` on the
+Release workflow to republish an existing tag.
+
 ## Release Please Credentials
 
 Release Please must use the repository secret `RELEASE_PLEASE_TOKEN` for its
