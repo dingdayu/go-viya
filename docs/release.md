@@ -15,19 +15,31 @@ Release workflow to republish an existing tag.
 
 ## Release Please Credentials
 
-Release Please must use the repository secret `RELEASE_PLEASE_TOKEN` for its
-release pull requests and subsequent updates to trigger CI automatically. Set
-the secret to a fine-grained personal access token owned by a maintainer, scoped
-to this repository, with read and write access to contents and pull requests.
+Release Please runs as a GitHub App so the release pull request it opens starts
+CI on its own. Activity performed with the built-in `GITHUB_TOKEN` never starts
+new workflow runs, so without the App the release pull request waits for a
+maintainer to approve each run.
 
-The workflow falls back to the built-in `GITHUB_TOKEN` when the secret is not
-configured so release automation does not fail during setup. GitHub treats
-activity performed with that fallback as workflow-generated activity; CI for a
-release pull request may therefore remain blocked pending manual approval or
-may not be triggered. Do not remove the fallback until the repository secret
-has been verified with a release pull request update.
+The workflow reads two repository settings:
 
-Never store the token value in the repository, workflow, logs, or examples.
+| Name | Kind | Value |
+| --- | --- | --- |
+| `RELEASE_PLEASE_APP_CLIENT_ID` | variable | Client ID of the GitHub App |
+| `RELEASE_PLEASE_APP_PRIVATE_KEY` | secret | Private key of the GitHub App |
+
+The App needs `Contents: Read and write`, `Pull requests: Read and write`, and
+`Issues: Read and write` (release pull request labels), and should be installed
+on this repository only. The private key belongs in the secret and in a password
+manager, nowhere else: never in the repository, a workflow, logs, or examples.
+
+When the variable is not set, the workflow falls back to `GITHUB_TOKEN` and logs
+a warning. Releases still work, but their pull requests do not start CI. The
+fallback is only for setting up or rolling the App; with the variable set but the
+secret missing or wrong, the workflow fails instead of falling back silently.
+
+Rotate the key yearly and whenever a maintainer with access leaves: generate a
+new key on the App page, update the secret, then delete the old key. Uninstalling
+the App returns the workflow to the fallback path.
 
 ## Release Notes
 
