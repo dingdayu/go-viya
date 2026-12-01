@@ -49,6 +49,14 @@ This project follows [Semantic Versioning](https://semver.org/).
 * add tests for UploadFile, GetComputeJobsList, GetIdentitiesUsers, GetConfiguration
 * add t.Helper() to test helpers
 
+## [0.8.1](https://github.com/dingdayu/go-viya/compare/v0.8.0...v0.8.1) (2026-12-01)
+
+
+### Miscellaneous Chores
+
+* **deps:** bump the go-dependencies group with 4 updates ([#39](https://github.com/dingdayu/go-viya/issues/39)) ([184d2f2](https://github.com/dingdayu/go-viya/commit/184d2f2077c92f10f8804c4fd1ff0b117325865e))
+* **release:** group dependabot updates and retire goreleaser ([#32](https://github.com/dingdayu/go-viya/issues/32)) ([d0f205e](https://github.com/dingdayu/go-viya/commit/d0f205e0dff910c33b6f2c2e6645e20b532d2aac))
+
 ## [0.8.0](https://github.com/dingdayu/go-viya/compare/v0.7.0...v0.8.0) (2026-10-28)
 
 
