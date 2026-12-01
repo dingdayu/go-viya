@@ -19,28 +19,10 @@ jobs:
   release-please:
     name: Release Please
     runs-on: ubuntu-latest
-    env:
-      HAS_APP: ${{ vars.RELEASE_PLEASE_APP_CLIENT_ID != '' }}
 
     steps:
-      - name: Create GitHub App token
-        id: app-token
-        if: env.HAS_APP == 'true'
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: ${{ vars.RELEASE_PLEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
-
-      - name: Warn about the fallback token
-        if: env.HAS_APP != 'true'
-        run: echo "::warning title=Release Please::GitHub App credentials are not configured; release pull requests will not trigger CI."
-
       - name: Release Please
         uses: googleapis/release-please-action@v5
         with:
-          # A GitHub App token makes release PR updates trigger CI without manual
-          # approval. The built-in token stays as a fallback while the App is
-          # being configured or rolled over.
-          token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json

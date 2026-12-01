@@ -22,33 +22,19 @@ If Release Please cannot run, publish a tag by hand on the release commit and
 copy the matching `CHANGELOG.md` section into the release notes. Say in the notes
 that the release was made by hand.
 
-## Release Please Credentials
+## Release Pull Request Checks
 
-Release Please runs as a GitHub App so the release pull request it opens starts
-CI on its own. Activity performed with the built-in `GITHUB_TOKEN` never starts
-new workflow runs, so without the App the release pull request waits for a
-maintainer to approve each run.
+Release Please runs with the built-in `GITHUB_TOKEN`. GitHub does not start
+workflow runs for events that token creates, so the release pull request shows its
+checks as waiting: a maintainer approves the run once with **Approve and run**,
+and the CI jobs then complete normally. That is the only manual step in a release.
 
-The workflow reads two repository settings:
-
-| Name | Kind | Value |
-| --- | --- | --- |
-| `RELEASE_PLEASE_APP_CLIENT_ID` | variable | Client ID of the GitHub App |
-| `RELEASE_PLEASE_APP_PRIVATE_KEY` | secret | Private key of the GitHub App |
-
-The App needs `Contents: Read and write`, `Pull requests: Read and write`, and
-`Issues: Read and write` (release pull request labels), and should be installed
-on this repository only. The private key belongs in the secret and in a password
-manager, nowhere else: never in the repository, a workflow, logs, or examples.
-
-When the variable is not set, the workflow falls back to `GITHUB_TOKEN` and logs
-a warning. Releases still work, but their pull requests do not start CI. The
-fallback is only for setting up or rolling the App; with the variable set but the
-secret missing or wrong, the workflow fails instead of falling back silently.
-
-Rotate the key yearly and whenever a maintainer with access leaves: generate a
-new key on the App page, update the secret, then delete the old key. Uninstalling
-the App returns the workflow to the fallback path.
+A personal access token or a GitHub App token would remove that step by making the
+pull request look like a human's. Both add a long-lived credential to store and
+rotate, and the release pull request only changes `CHANGELOG.md` and
+`.release-please-manifest.json`, so the run is a formality rather than a gate.
+Revisit this if releases become frequent enough that the approval is a nuisance,
+or if required checks make an unapproved run block a release.
 
 ## Release Notes
 
