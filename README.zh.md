@@ -222,7 +222,7 @@ API 面设计得较小，并围绕经过测试的 SAS Viya 工作流逐步扩展
 - CAS：
   - 将 CAS 库表加载到内存。
   - 从内存卸载 CAS 库表。
-  - 发现 CAS 服务器、casiibs、表、列和示例行。
+  - 发现 CAS 服务器、caslibs、表、列和示例行。
   - 将 CSV 数据上传到 CAS 表。
   - 将 CAS 表提升到全局范围。
 - 文件：
@@ -230,6 +230,16 @@ API 面设计得较小，并围绕经过测试的 SAS Viya 工作流逐步扩展
 - 作业执行：
   - 将 SAS 代码作为异步作业执行作业提交。
   - 列出、检查、取消和获取作业执行作业的日志。
+- 报表：
+  - 列出 Visual Analytics 报表。
+  - 获取报表元数据和定义。
+  - 创建报表 section 图片渲染作业。
+- 模型管理：
+  - 列出 AutoML pipeline automation 项目。
+  - 创建并运行 AutoML pipeline automation 项目。
+  - 列出模型仓库中的已注册模型。
+  - 列出已发布的 MAS 模块（模型和决策）。
+  - 通过 MAS 模块步骤对数据评分。
 - 可观测性：
   - 对外发令牌请求和客户端操作的 OpenTelemetry 链路。
 

@@ -43,9 +43,8 @@ continues to compile.
 Endpoint helpers that use the shared request executor return `*viya.APIError`
 for non-2xx responses. The error includes the operation, HTTP status, SAS error
 code/message/details, request ID, `Retry-After`, and a truncated raw body.
-During v0.9 the remaining services are migrated to the same executor; an endpoint
-that has not been migrated yet can still return a legacy string error, so keep
-`err != nil` checks until the release notes say the migration is complete.
+All endpoint helpers use the same executor, so non-2xx responses are
+consistently returned as `*APIError`.
 
 Before:
 
