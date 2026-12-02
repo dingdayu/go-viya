@@ -2,11 +2,9 @@ package viya
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"strings"
 	"time"
-
-	"go.opentelemetry.io/otel/codes"
 )
 
 // ComputeJob describes a SAS Viya Compute job submitted to a session.
@@ -43,179 +41,123 @@ type CreateComputeJobRequest struct {
 
 // CreateComputeJob executes SAS code asynchronously in a SAS Viya Compute session.
 func (c *Client) CreateComputeJob(ctx context.Context, sessionId string, req CreateComputeJobRequest) (resp ComputeJob, err error) {
-	if sessionId == "" {
-		return resp, &ErrInvalidParameter{Parameter: "sessionId", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "CreateComputeJob")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptComputeJob).
-		SetContentType("application/json").
-		SetBody(req).
-		SetResult(&resp).
-		Post(fmt.Sprintf("/compute/sessions/%s/jobs", sessionId))
-	if err != nil {
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to create compute job, status code: %d", r.StatusCode())
-	}
 
-	return resp, nil
+	_, err = c.do(ctx, "CreateComputeJob", apiCall{
+		method: http.MethodPost,
+		path:   c.apiPath("/compute/sessions/%s/jobs", sessionId),
+		accept: AcceptComputeJob,
+		body:   req,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetComputeJobsList returns current jobs for a SAS Viya Compute session.
 func (c *Client) GetComputeJobsList(ctx context.Context, sessionId string) (resp ComputeJobsResponse, err error) {
-	if sessionId == "" {
-		return resp, &ErrInvalidParameter{Parameter: "sessionId", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetComputeJobsList")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptCollection).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/compute/sessions/%s/jobs", sessionId))
-	if err != nil {
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get compute jobs, status code: %d", r.StatusCode())
-	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetComputeJobsList", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/compute/sessions/%s/jobs", sessionId),
+		accept: AcceptCollection,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetComputeJobInfo returns information about a SAS Viya Compute job.
 func (c *Client) GetComputeJobInfo(ctx context.Context, sessionId string, jobId string) (resp ComputeJob, err error) {
-	if sessionId == "" {
-		return resp, &ErrInvalidParameter{Parameter: "sessionId", Reason: "must not be empty"}
-	}
-	if jobId == "" {
-		return resp, &ErrInvalidParameter{Parameter: "jobId", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetComputeJobInfo")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptComputeJob).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/compute/sessions/%s/jobs/%s", sessionId, jobId))
-	if err != nil {
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get compute job info, status code: %d", r.StatusCode())
+	if err := requireNonEmpty("jobId", jobId); err != nil {
+		return resp, err
 	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetComputeJobInfo", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/compute/sessions/%s/jobs/%s", sessionId, jobId),
+		accept: AcceptComputeJob,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // DeleteComputeJob deletes a SAS Viya Compute job and its session access points.
 func (c *Client) DeleteComputeJob(ctx context.Context, sessionId string, jobId string) (err error) {
-	if sessionId == "" {
-		return &ErrInvalidParameter{Parameter: "sessionId", Reason: "must not be empty"}
-	}
-	if jobId == "" {
-		return &ErrInvalidParameter{Parameter: "jobId", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "DeleteComputeJob")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptErrorOnly).
-		Delete(fmt.Sprintf("/compute/sessions/%s/jobs/%s", sessionId, jobId))
-	if err != nil {
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
 		return err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return fmt.Errorf("failed to delete compute job, status code: %d", r.StatusCode())
+	if err := requireNonEmpty("jobId", jobId); err != nil {
+		return err
 	}
 
-	return nil
+	_, err = c.do(ctx, "DeleteComputeJob", apiCall{
+		method: http.MethodDelete,
+		path:   c.apiPath("/compute/sessions/%s/jobs/%s", sessionId, jobId),
+		accept: AcceptErrorOnly,
+	})
+	return err
 }
 
 // GetComputeJobState returns the plain-text state for a SAS Viya Compute job.
 func (c *Client) GetComputeJobState(ctx context.Context, sessionId string, jobId string) (state string, err error) {
-	if sessionId == "" {
-		return "", &ErrInvalidParameter{Parameter: "sessionId", Reason: "must not be empty"}
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
+		return "", err
 	}
-	if jobId == "" {
-		return "", &ErrInvalidParameter{Parameter: "jobId", Reason: "must not be empty"}
+	if err := requireNonEmpty("jobId", jobId); err != nil {
+		return "", err
 	}
 
-	ctx, span := tracer.Start(ctx, "GetComputeJobState")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptTextError).
-		Get(fmt.Sprintf("/compute/sessions/%s/jobs/%s/state", sessionId, jobId))
+	resp, err := c.do(ctx, "GetComputeJobState", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/compute/sessions/%s/jobs/%s/state", sessionId, jobId),
+		accept: AcceptTextError,
+	})
 	if err != nil {
 		return "", err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return "", fmt.Errorf("failed to get compute job state, status code: %d", r.StatusCode())
-	}
 
-	return strings.TrimSpace(r.String()), nil
+	return strings.TrimSpace(resp.String()), nil
 }
 
 // SetComputeJobState updates the state of a SAS Viya Compute job.
 //
 // SAS Viya requires the current ETag in ifMatch for this operation.
 func (c *Client) SetComputeJobState(ctx context.Context, sessionId string, jobId string, state string, ifMatch string) (newState string, err error) {
-	if sessionId == "" {
-		return "", &ErrInvalidParameter{Parameter: "sessionId", Reason: "must not be empty"}
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
+		return "", err
 	}
-	if jobId == "" {
-		return "", &ErrInvalidParameter{Parameter: "jobId", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "SetComputeJobState")
-	defer span.End()
-
-	req := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptTextError).
-		SetQueryParam("value", state)
-	if ifMatch != "" {
-		req.SetHeader("If-Match", ifMatch)
+	if err := requireNonEmpty("jobId", jobId); err != nil {
+		return "", err
 	}
 
-	r, err := req.Put(fmt.Sprintf("/compute/sessions/%s/jobs/%s/state", sessionId, jobId))
+	resp, err := c.do(ctx, "SetComputeJobState", apiCall{
+		method:  http.MethodPut,
+		path:    c.apiPath("/compute/sessions/%s/jobs/%s/state", sessionId, jobId),
+		accept:  AcceptTextError,
+		ifMatch: ifMatch,
+		query:   map[string]string{"value": state},
+	})
 	if err != nil {
 		return "", err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return "", fmt.Errorf("failed to set compute job state, status code: %d", r.StatusCode())
-	}
 
-	return strings.TrimSpace(r.String()), nil
+	return strings.TrimSpace(resp.String()), nil
 }
 
 // CancelComputeJob requests cancellation of a SAS Viya Compute job.
 func (c *Client) CancelComputeJob(ctx context.Context, sessionId string, jobId string, ifMatch string) (state string, err error) {
-	if sessionId == "" {
-		return "", &ErrInvalidParameter{Parameter: "sessionId", Reason: "must not be empty"}
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
+		return "", err
 	}
-	if jobId == "" {
-		return "", &ErrInvalidParameter{Parameter: "jobId", Reason: "must not be empty"}
+	if err := requireNonEmpty("jobId", jobId); err != nil {
+		return "", err
 	}
 
 	return c.SetComputeJobState(ctx, sessionId, jobId, "canceled", ifMatch)

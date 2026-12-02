@@ -2,11 +2,9 @@ package viya
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"strings"
 	"time"
-
-	"go.opentelemetry.io/otel/codes"
 )
 
 // ComputeSession describes a SAS Viya Compute session.
@@ -45,161 +43,105 @@ type CreateComputeSessionRequest struct {
 
 // CreateComputeSession creates a Compute session from the specified context definition.
 func (c *Client) CreateComputeSession(ctx context.Context, contextID string, req CreateComputeSessionRequest) (resp ComputeSession, err error) {
-	if contextID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "contextID", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "CreateComputeSession")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptComputeSession).
-		SetContentType("application/json").
-		SetBody(req).
-		SetResult(&resp).
-		Post(fmt.Sprintf("/compute/contexts/%s/sessions", contextID))
-	if err != nil {
+	if err := requireNonEmpty("contextID", contextID); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to create compute session, status code: %d", r.StatusCode())
-	}
 
-	return resp, nil
+	_, err = c.do(ctx, "CreateComputeSession", apiCall{
+		method: http.MethodPost,
+		path:   c.apiPath("/compute/contexts/%s/sessions", contextID),
+		accept: AcceptComputeSession,
+		body:   req,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetComputeSessionsList returns active SAS Viya Compute sessions visible to the caller.
 func (c *Client) GetComputeSessionsList(ctx context.Context) (resp ComputeSessionsResponse, err error) {
-	ctx, span := tracer.Start(ctx, "GetComputeSessionsList")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptCollection).
-		SetHeader("Accept-Item", "application/vnd.sas.compute.session+json").
-		SetResult(&resp).
-		Get("/compute/sessions")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get compute sessions, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetComputeSessionsList", apiCall{
+		method:  http.MethodGet,
+		path:    "/compute/sessions",
+		accept:  AcceptCollection,
+		headers: map[string]string{"Accept-Item": "application/vnd.sas.compute.session+json"},
+		result:  &resp,
+	})
+	return resp, err
 }
 
 // GetComputeSessionInfo returns information about a SAS Viya Compute session.
 func (c *Client) GetComputeSessionInfo(ctx context.Context, sessionId string) (resp ComputeSession, err error) {
-	if sessionId == "" {
-		return resp, &ErrInvalidParameter{Parameter: "sessionId", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetComputeSessionInfo")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptComputeSession).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/compute/sessions/%s", sessionId))
-	if err != nil {
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get compute session info, status code: %d", r.StatusCode())
-	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetComputeSessionInfo", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/compute/sessions/%s", sessionId),
+		accept: AcceptComputeSession,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // DeleteComputeSession deletes a SAS Viya Compute session.
 func (c *Client) DeleteComputeSession(ctx context.Context, sessionId string) (err error) {
-	if sessionId == "" {
-		return &ErrInvalidParameter{Parameter: "sessionId", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "DeleteComputeSession")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptErrorOnly).
-		Delete(fmt.Sprintf("/compute/sessions/%s", sessionId))
-	if err != nil {
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
 		return err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return fmt.Errorf("failed to delete compute session, status code: %d", r.StatusCode())
-	}
 
-	return nil
+	_, err = c.do(ctx, "DeleteComputeSession", apiCall{
+		method: http.MethodDelete,
+		path:   c.apiPath("/compute/sessions/%s", sessionId),
+		accept: AcceptErrorOnly,
+	})
+	return err
 }
 
 // GetComputeSessionState returns the plain-text state for a SAS Viya Compute session.
 func (c *Client) GetComputeSessionState(ctx context.Context, sessionId string) (state string, err error) {
-	if sessionId == "" {
-		return "", &ErrInvalidParameter{Parameter: "sessionId", Reason: "must not be empty"}
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
+		return "", err
 	}
 
-	ctx, span := tracer.Start(ctx, "GetComputeSessionState")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptTextError).
-		Get(fmt.Sprintf("/compute/sessions/%s/state", sessionId))
+	resp, err := c.do(ctx, "GetComputeSessionState", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/compute/sessions/%s/state", sessionId),
+		accept: AcceptTextError,
+	})
 	if err != nil {
 		return "", err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return "", fmt.Errorf("failed to get compute session state, status code: %d", r.StatusCode())
-	}
 
-	return strings.TrimSpace(r.String()), nil
+	return strings.TrimSpace(resp.String()), nil
 }
 
 // SetComputeSessionState updates the state of a SAS Viya Compute session.
 //
 // SAS Viya requires the current ETag in ifMatch for this operation.
 func (c *Client) SetComputeSessionState(ctx context.Context, sessionId string, state string, ifMatch string) (newState string, err error) {
-	if sessionId == "" {
-		return "", &ErrInvalidParameter{Parameter: "sessionId", Reason: "must not be empty"}
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
+		return "", err
 	}
 
-	ctx, span := tracer.Start(ctx, "SetComputeSessionState")
-	defer span.End()
-
-	req := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptTextError).
-		SetQueryParam("value", state)
-	if ifMatch != "" {
-		req.SetHeader("If-Match", ifMatch)
-	}
-
-	r, err := req.Put(fmt.Sprintf("/compute/sessions/%s/state", sessionId))
+	resp, err := c.do(ctx, "SetComputeSessionState", apiCall{
+		method:  http.MethodPut,
+		path:    c.apiPath("/compute/sessions/%s/state", sessionId),
+		accept:  AcceptTextError,
+		ifMatch: ifMatch,
+		query:   map[string]string{"value": state},
+	})
 	if err != nil {
 		return "", err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return "", fmt.Errorf("failed to set compute session state, status code: %d", r.StatusCode())
-	}
 
-	return strings.TrimSpace(r.String()), nil
+	return strings.TrimSpace(resp.String()), nil
 }
 
 // CancelComputeSession requests cancellation of running work in a SAS Viya Compute session.
 func (c *Client) CancelComputeSession(ctx context.Context, sessionId string, ifMatch string) (state string, err error) {
-	if sessionId == "" {
-		return "", &ErrInvalidParameter{Parameter: "sessionId", Reason: "must not be empty"}
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
+		return "", err
 	}
 
 	return c.SetComputeSessionState(ctx, sessionId, "canceled", ifMatch)

@@ -2,10 +2,8 @@ package viya
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"time"
-
-	"go.opentelemetry.io/otel/codes"
 )
 
 // ComputeContext describes a SAS Viya Compute context definition.
@@ -34,47 +32,27 @@ type ComputeContextsResponse = ListResponse[ComputeContext]
 
 // GetComputeContexts returns available SAS Viya Compute context definitions.
 func (c *Client) GetComputeContexts(ctx context.Context) (resp ComputeContextsResponse, err error) {
-	ctx, span := tracer.Start(ctx, "GetComputeContexts")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptCollection).
-		SetHeader("Accept-Item", "application/vnd.sas.compute.context+json").
-		SetResult(&resp).
-		Get("/compute/contexts")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get compute contexts, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetComputeContexts", apiCall{
+		method:  http.MethodGet,
+		path:    "/compute/contexts",
+		accept:  AcceptCollection,
+		headers: map[string]string{"Accept-Item": "application/vnd.sas.compute.context+json"},
+		result:  &resp,
+	})
+	return resp, err
 }
 
 // GetComputeContextInfo returns a single SAS Viya Compute context definition.
 func (c *Client) GetComputeContextInfo(ctx context.Context, contextID string) (resp ComputeContext, err error) {
-	if contextID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "contextID", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetComputeContextInfo")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptComputeContext).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/compute/contexts/%s", contextID))
-	if err != nil {
+	if err := requireNonEmpty("contextID", contextID); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get compute context info, status code: %d", r.StatusCode())
-	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetComputeContextInfo", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/compute/contexts/%s", contextID),
+		accept: AcceptComputeContext,
+		result: &resp,
+	})
+	return resp, err
 }
