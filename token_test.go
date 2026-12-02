@@ -239,3 +239,82 @@ func TestTokenProviderHonorsCanceledContext(t *testing.T) {
 		t.Fatalf("token requests = %d, want 0", got)
 	}
 }
+
+func TestConcurrentTokenWaitersSurviveInitiatorCancellation(t *testing.T) {
+	var requests int32
+	started := make(chan struct{})
+	var once sync.Once
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&requests, 1)
+		once.Do(func() { close(started) })
+		time.Sleep(100 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "shared-token",
+			"token_type":   "bearer",
+			"expires_in":   3600,
+		}); err != nil {
+			t.Errorf("encode token response: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	serverURL, _ := url.Parse(server.URL)
+	provider, err := NewClientCredentialsTokenProvider("client-id", "client-secret", serverURL)
+	if err != nil {
+		t.Fatalf("NewClientCredentialsTokenProvider() error = %v", err)
+	}
+
+	initiatorCtx, cancelInitiator := context.WithCancel(t.Context())
+	initiatorResult := make(chan error, 1)
+	go func() {
+		_, err := provider.Token(initiatorCtx)
+		initiatorResult <- err
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("token request did not start")
+	}
+
+	waiterResult := make(chan struct {
+		token string
+		err   error
+	}, 1)
+	go func() {
+		token, err := provider.Token(t.Context())
+		waiterResult <- struct {
+			token string
+			err   error
+		}{token: token, err: err}
+	}()
+
+	cancelInitiator()
+
+	select {
+	case err := <-initiatorResult:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("initiator error = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("initiator did not return after cancellation")
+	}
+
+	select {
+	case result := <-waiterResult:
+		if result.err != nil {
+			t.Fatalf("waiter error = %v, want the shared token", result.err)
+		}
+		if result.token != "shared-token" {
+			t.Fatalf("waiter token = %q, want shared-token", result.token)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiter did not receive the shared token")
+	}
+
+	if got := atomic.LoadInt32(&requests); got != 1 {
+		t.Fatalf("token requests = %d, want 1", got)
+	}
+}

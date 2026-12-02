@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"sync"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -14,7 +15,10 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-const defaultClientID = "go-viya"
+const (
+	defaultClientID     = "go-viya"
+	tokenRefreshTimeout = 30 * time.Second
+)
 
 // ErrViyaAuthFailed is returned when SAS Viya authentication cannot produce a bearer token.
 var ErrViyaAuthFailed = errors.New("viya authentication failed")
@@ -128,6 +132,12 @@ func (p *ClientCredentialsTokenProvider) obtainToken(
 	p.mu.Unlock()
 
 	result := p.refresh.DoChan("token", func() (any, error) {
+		// Detach the shared refresh from the initiating caller so one canceled
+		// request does not fail every waiter. The refresh still has its own
+		// bound and preserves context values for tracing.
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenRefreshTimeout)
+		defer cancel()
+
 		p.mu.Lock()
 		current := p.token
 		if current.Valid() {
@@ -136,7 +146,7 @@ func (p *ClientCredentialsTokenProvider) obtainToken(
 		}
 		p.mu.Unlock()
 
-		tok, err := fetch(ctx, current)
+		tok, err := fetch(refreshCtx, current)
 		if err != nil {
 			return nil, err
 		}
