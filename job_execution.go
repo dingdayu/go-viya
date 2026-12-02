@@ -134,9 +134,15 @@ func (c *Client) GetJobExecutionJobLog(ctx context.Context, jobID string) (strin
 		return fmt.Sprintf("No log available. Job state: %s", job.State), nil
 	}
 
+	target, err := c.Resolve(logURI)
+	if err != nil {
+		return "", err
+	}
+	target = target.JoinPath("content")
+
 	resp, err := c.do(ctx, "GetJobExecutionJobLog", apiCall{
 		method: http.MethodGet,
-		path:   logURI + "/content",
+		path:   target.String(),
 		accept: AcceptJobExecLog,
 	})
 	if err != nil {
