@@ -27,19 +27,35 @@ func (c *Client) Resolve(href string) (*url.URL, error) {
 	if reference.User != nil {
 		return nil, fmt.Errorf("%w: user info is not allowed", ErrUnsafeLink)
 	}
-	if reference.IsAbs() {
-		if !strings.EqualFold(reference.Scheme, base.Scheme) ||
-			!strings.EqualFold(reference.Host, base.Host) {
+	// Host can be present without a scheme for scheme-relative links such as
+	// //evil.example/log. Validate the origin in that case too.
+	if reference.Host != "" {
+		if !strings.EqualFold(reference.Host, base.Host) {
 			return nil, fmt.Errorf("%w: cross-origin link", ErrUnsafeLink)
+		}
+		if reference.Scheme != "" && !strings.EqualFold(reference.Scheme, base.Scheme) {
+			return nil, fmt.Errorf("%w: scheme mismatch", ErrUnsafeLink)
+		}
+		if reference.Scheme == "" {
+			reference.Scheme = base.Scheme
 		}
 		return reference, nil
 	}
+	if reference.Scheme != "" {
+		return nil, fmt.Errorf("%w: unsupported link scheme", ErrUnsafeLink)
+	}
 
 	// Absolute-path links are rooted at the origin, not at any deployment
-	// prefix in the base URL. Reattach the base path before resolving.
-	if strings.HasPrefix(reference.Path, "/") {
-		reference.Path = strings.TrimSuffix(base.Path, "/") + reference.Path
-		reference.RawPath = ""
+	// prefix in the base URL. Reattach the base path while preserving escaped
+	// separators such as %2F.
+	if strings.HasPrefix(reference.EscapedPath(), "/") {
+		escaped := strings.TrimSuffix(base.EscapedPath(), "/") + reference.EscapedPath()
+		decoded, err := url.PathUnescape(escaped)
+		if err != nil {
+			return nil, fmt.Errorf("viya: decode hypermedia path: %w", err)
+		}
+		reference.Path = decoded
+		reference.RawPath = escaped
 	}
 
 	resolveBase := *base
