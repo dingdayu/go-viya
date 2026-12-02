@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -72,6 +73,27 @@ func TestWithTimeoutAppliesWhenContextHasDeadline(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 80*time.Millisecond {
 		t.Fatalf("request took %v, want the configured timeout to win over the context deadline", elapsed)
 	}
+}
+
+func TestOptionsAreSafeToReuse(t *testing.T) {
+	t.Parallel()
+
+	baseURL := &url.URL{Scheme: "https", Host: "viya.example.com"}
+	timeoutOpt := WithTimeout(-time.Second)
+	retryOpt := WithRetry(-1)
+
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			client := NewClient(t.Context(), WithBaseURL(baseURL), timeoutOpt, retryOpt)
+			if client.timeout != 0 {
+				t.Errorf("timeout = %v, want 0", client.timeout)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func TestWithTimeoutCancelsRequest(t *testing.T) {

@@ -51,10 +51,10 @@ func WithRoundTripper(rt http.RoundTripper) Option {
 // The default is two minutes. A zero or negative duration disables the timeout;
 // callers should then rely on context deadlines.
 func WithTimeout(timeout time.Duration) Option {
+	if timeout < 0 {
+		timeout = 0
+	}
 	return func(o *clientOptions) {
-		if timeout < 0 {
-			timeout = 0
-		}
 		o.timeout = timeout
 	}
 }
@@ -66,10 +66,10 @@ func WithTimeout(timeout time.Duration) Option {
 // Retry-After is honored for every retryable response. Non-idempotent requests
 // such as POST are never retried automatically.
 func WithRetry(count int) Option {
+	if count < 0 {
+		count = 0
+	}
 	return func(o *clientOptions) {
-		if count < 0 {
-			count = 0
-		}
 		o.retryCount = count
 	}
 }
