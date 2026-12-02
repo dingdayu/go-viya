@@ -3,6 +3,7 @@ package viya
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/oauth2"
 )
 
 func TestNewPasswordTokenProviderDefaultsOAuthClient(t *testing.T) {
@@ -161,5 +164,78 @@ func TestClientCredentialsTokenConcurrentAccess(t *testing.T) {
 
 	if got := atomic.LoadInt32(&requests); got != 1 {
 		t.Fatalf("token requests = %d, want 1 (concurrent callers should share one token)", got)
+	}
+}
+
+func TestNewAuthCodeTokenProviderAllowsEmptySecret(t *testing.T) {
+	baseURL, _ := url.Parse("https://viya.example.com")
+	provider, err := NewAuthCodeTokenProvider("auth-code", baseURL)
+	if err != nil {
+		t.Fatalf("NewAuthCodeTokenProvider() error = %v", err)
+	}
+
+	authCodeProvider, ok := provider.(*AuthCodeTokenProvider)
+	if !ok {
+		t.Fatalf("provider type = %T, want *AuthCodeTokenProvider", provider)
+	}
+	if authCodeProvider.clientSecret != "" {
+		t.Fatalf("clientSecret = %q, want empty for a public client", authCodeProvider.clientSecret)
+	}
+}
+
+func TestTokenProviderWrapsOAuthError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid_client","error_description":"bad secret"}`))
+	}))
+	defer server.Close()
+
+	serverURL, _ := url.Parse(server.URL)
+	provider, err := NewClientCredentialsTokenProvider("client-id", "client-secret", serverURL)
+	if err != nil {
+		t.Fatalf("NewClientCredentialsTokenProvider() error = %v", err)
+	}
+
+	_, err = provider.Token(t.Context())
+	if err == nil {
+		t.Fatal("Token() error = nil, want OAuth error")
+	}
+	if !errors.Is(err, ErrViyaAuthFailed) {
+		t.Fatalf("errors.Is(err, ErrViyaAuthFailed) = false, err = %v", err)
+	}
+
+	var retrieveErr *oauth2.RetrieveError
+	if !errors.As(err, &retrieveErr) {
+		t.Fatalf("error = %T, want wrapped *oauth2.RetrieveError", err)
+	}
+	if retrieveErr.Response == nil || retrieveErr.Response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("RetrieveError status = %v, want 401", retrieveErr.Response)
+	}
+}
+
+func TestTokenProviderHonorsCanceledContext(t *testing.T) {
+	var requests int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&requests, 1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	serverURL, _ := url.Parse(server.URL)
+	provider, err := NewClientCredentialsTokenProvider("client-id", "client-secret", serverURL)
+	if err != nil {
+		t.Fatalf("NewClientCredentialsTokenProvider() error = %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err = provider.Token(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Token() error = %v, want context.Canceled", err)
+	}
+	if got := atomic.LoadInt32(&requests); got != 0 {
+		t.Fatalf("token requests = %d, want 0", got)
 	}
 }
