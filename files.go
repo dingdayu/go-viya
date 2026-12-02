@@ -5,10 +5,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
-
-	"go.opentelemetry.io/otel/codes"
 )
 
 // FileListOptions configures SAS Viya Files Service collection paging and filtering.
@@ -37,25 +36,19 @@ type ViyaFilesResponse = ListResponse[ViyaFile]
 
 // GetFiles returns files visible to the caller in the SAS Viya Files Service.
 func (c *Client) GetFiles(ctx context.Context, opts FileListOptions) (resp ViyaFilesResponse, err error) {
-	ctx, span := tracer.Start(ctx, "GetFiles")
-	defer span.End()
-
-	req := c.collectionRequest(ctx, ListOptions{Start: opts.Start, Limit: opts.Limit}).
-		SetResult(&resp)
+	query := listQuery(ListOptions{Start: opts.Start, Limit: opts.Limit})
 	if opts.FilterName != "" {
-		req.SetQueryParam("filter", fmt.Sprintf("contains(name,'%s')", strings.ReplaceAll(opts.FilterName, "'", "''")))
+		query["filter"] = fmt.Sprintf("contains(name,'%s')", strings.ReplaceAll(opts.FilterName, "'", "''"))
 	}
 
-	r, err := req.Get("/files/files")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get files, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetFiles", apiCall{
+		method: http.MethodGet,
+		path:   "/files/files",
+		accept: AcceptCollection,
+		query:  query,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // UploadFile uploads content to the SAS Viya Files Service.
@@ -65,57 +58,42 @@ func (c *Client) UploadFile(ctx context.Context, fileName string, contentType st
 
 // UploadFileFromReader uploads content from r to the SAS Viya Files Service.
 func (c *Client) UploadFileFromReader(ctx context.Context, fileName string, contentType string, r io.Reader) (resp ViyaFile, err error) {
-	ctx, span := tracer.Start(ctx, "UploadFileFromReader")
-	defer span.End()
-
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
 
-	httpResp, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptJSONError).
-		SetHeader("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(fileName, `"`, `\"`))).
-		SetContentType(contentType).
-		SetBody(r).
-		SetResult(&resp).
-		Post("/files/files")
-	if err != nil {
-		return resp, err
-	}
-	if !httpResp.IsStatusSuccess() {
-		span.SetStatus(codes.Error, httpResp.String())
-		return resp, fmt.Errorf("failed to upload file, status code: %d", httpResp.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "UploadFileFromReader", apiCall{
+		method:      http.MethodPost,
+		path:        "/files/files",
+		accept:      AcceptJSONError,
+		body:        r,
+		contentType: contentType,
+		headers: map[string]string{
+			"Content-Disposition": fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(fileName, `"`, `\"`)),
+		},
+		result: &resp,
+	})
+	return resp, err
 }
 
 // DownloadFile downloads content from the SAS Viya Files Service.
 func (c *Client) DownloadFile(ctx context.Context, fileID string) (content []byte, err error) {
-	if fileID == "" {
-		return nil, &ErrInvalidParameter{Parameter: "fileID", Reason: "must not be empty"}
+	if err := requireNonEmpty("fileID", fileID); err != nil {
+		return nil, err
 	}
 
-	ctx, span := tracer.Start(ctx, "DownloadFile")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptOctetError).
-		Get(fmt.Sprintf("/files/files/%s/content", fileID))
+	resp, err := c.do(ctx, "DownloadFile", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/files/files/%s/content", fileID),
+		accept: AcceptOctetError,
+	})
 	if err != nil {
 		return nil, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return nil, fmt.Errorf("failed to download file, status code: %d", r.StatusCode())
-	}
 
-	defer r.Body.Close()
-	content, err = io.ReadAll(r.Body)
+	defer resp.Body.Close()
+	content, err = io.ReadAll(resp.Body)
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
 		return nil, fmt.Errorf("failed to read file content: %w", err)
 	}
 

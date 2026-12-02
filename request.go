@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -25,6 +26,7 @@ type apiCall struct {
 	ifMatch     string
 	headers     map[string]string
 	query       map[string]string
+	prepare     func(*resty.Request)
 }
 
 // do executes an API call and applies the shared request behavior: media type
@@ -55,6 +57,9 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*resty.R
 	}
 	for key, value := range in.query {
 		req.SetQueryParam(key, value)
+	}
+	if in.prepare != nil {
+		in.prepare(req)
 	}
 
 	resp, err := req.Execute(in.method, in.path)
@@ -104,6 +109,17 @@ func (c *Client) apiPath(format string, args ...any) string {
 		escaped[i] = url.PathEscape(fmt.Sprint(arg))
 	}
 	return fmt.Sprintf(format, escaped...)
+}
+
+func listQuery(opts ListOptions) map[string]string {
+	query := make(map[string]string, 2)
+	if opts.Start > 0 {
+		query["start"] = strconv.Itoa(opts.Start)
+	}
+	if opts.Limit > 0 {
+		query["limit"] = strconv.Itoa(opts.Limit)
+	}
+	return query
 }
 
 func requireNonEmpty(parameter, value string) error {

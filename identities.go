@@ -5,9 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
-
-	"go.opentelemetry.io/otel/codes"
 )
 
 // SAS Viya Identities API reference:
@@ -15,19 +14,12 @@ import (
 
 // RefreshIdentitiesCache triggers a refresh of the identities cache in SAS Viya.
 func (c *Client) RefreshIdentitiesCache(ctx context.Context) error {
-	ctx, span := tracer.Start(ctx, "RefreshIdentitiesCache")
-	defer span.End()
-
-	request := c.client.R().SetContext(ctx)
-	resp, err := request.Post("/identities/cache/refreshes")
-	if err != nil {
-		return err
-	}
-	if !resp.IsStatusSuccess() {
-		span.SetStatus(codes.Error, resp.String())
-		return fmt.Errorf("failed to refresh identities cache, status code: %d", resp.StatusCode())
-	}
-	return nil
+	_, err := c.do(ctx, "RefreshIdentitiesCache", apiCall{
+		method: http.MethodPost,
+		path:   "/identities/cache/refreshes",
+		accept: AcceptErrorOnly,
+	})
+	return err
 }
 
 // IdentitiesUsers describes a user entry returned by the SAS Viya Identities API.
@@ -45,19 +37,14 @@ type IdentitiesUsersResp = ListResponse[IdentitiesUsers]
 
 // GetIdentitiesUsers returns up to 100 SAS Viya identity users.
 func (c *Client) GetIdentitiesUsers(ctx context.Context) (identitiesUserResp IdentitiesUsersResp, err error) {
-	ctx, span := tracer.Start(ctx, "GetIdentitiesUsers")
-	defer span.End()
-
-	resp, err := c.client.R().SetHeader("Accept", "application/json").SetContext(ctx).SetResult(&identitiesUserResp).SetQueryParam("limit", "100").Get("/identities/users")
-	if err != nil {
-		return identitiesUserResp, err
-	}
-	if !resp.IsStatusSuccess() {
-		span.SetStatus(codes.Error, resp.String())
-		return identitiesUserResp, fmt.Errorf("failed to get identities users, status code: %d", resp.StatusCode())
-	}
-
-	return identitiesUserResp, nil
+	_, err = c.do(ctx, "GetIdentitiesUsers", apiCall{
+		method: http.MethodGet,
+		path:   "/identities/users",
+		accept: AcceptCollection,
+		query:  map[string]string{"limit": "100"},
+		result: &identitiesUserResp,
+	})
+	return identitiesUserResp, err
 }
 
 // NOTE: The following identities helpers are not verified against a live SAS Viya deployment.

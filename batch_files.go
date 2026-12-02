@@ -5,10 +5,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/url"
+	"net/http"
 	"time"
-
-	"go.opentelemetry.io/otel/codes"
 )
 
 // BatchFile describes a file stored in a SAS Viya Batch file set.
@@ -29,80 +27,58 @@ type BatchFileResponse = ListResponse[BatchFile]
 
 // GetBatchFile returns files in a SAS Viya Batch file set.
 func (c *Client) GetBatchFile(ctx context.Context, fileSetId string) (resp BatchFileResponse, err error) {
-	if fileSetId == "" {
-		return resp, &ErrInvalidParameter{Parameter: "fileSetId", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetBatchFileSetFiles")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptCollection).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/batch/fileSets/%s/files", fileSetId))
-	if err != nil {
+	if err := requireNonEmpty("fileSetId", fileSetId); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get batch file set files, status code: %d", r.StatusCode())
-	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetBatchFileSetFiles", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/batch/fileSets/%s/files", fileSetId),
+		accept: AcceptCollection,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetBatchFileInfo returns metadata for one file in a SAS Viya Batch file set.
 func (c *Client) GetBatchFileInfo(ctx context.Context, fileSetId string, fileName string) (resp BatchFile, err error) {
-	if fileSetId == "" {
-		return resp, &ErrInvalidParameter{Parameter: "fileSetId", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetBatchFileInfo")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptBatchFile).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/batch/fileSets/%s/files/%s", fileSetId, url.PathEscape(fileName)))
-	if err != nil {
+	if err := requireNonEmpty("fileSetId", fileSetId); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get batch file info, status code: %d", r.StatusCode())
+	if err := requireNonEmpty("fileName", fileName); err != nil {
+		return resp, err
 	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetBatchFileInfo", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/batch/fileSets/%s/files/%s", fileSetId, fileName),
+		accept: AcceptBatchFile,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // DownloadBatchFile downloads a file from a SAS Viya Batch file set.
 func (c *Client) DownloadBatchFile(ctx context.Context, fileSetId string, fileName string) (content []byte, err error) {
-	if fileSetId == "" {
-		return nil, &ErrInvalidParameter{Parameter: "fileSetId", Reason: "must not be empty"}
+	if err := requireNonEmpty("fileSetId", fileSetId); err != nil {
+		return nil, err
+	}
+	if err := requireNonEmpty("fileName", fileName); err != nil {
+		return nil, err
 	}
 
-	ctx, span := tracer.Start(ctx, "DownloadBatchFile")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", "application/octet-stream").
-		Get(fmt.Sprintf("/batch/fileSets/%s/files/%s", fileSetId, url.PathEscape(fileName)))
+	resp, err := c.do(ctx, "DownloadBatchFile", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/batch/fileSets/%s/files/%s", fileSetId, fileName),
+		accept: AcceptOctetError,
+	})
 	if err != nil {
 		return nil, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return nil, fmt.Errorf("failed to download batch file, status code: %d", r.StatusCode())
-	}
 
-	defer r.Body.Close()
-
-	content, err = io.ReadAll(r.Body)
+	defer resp.Body.Close()
+	content, err = io.ReadAll(resp.Body)
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
 		return nil, fmt.Errorf("failed to read batch file content: %w", err)
 	}
 
@@ -111,54 +87,25 @@ func (c *Client) DownloadBatchFile(ctx context.Context, fileSetId string, fileNa
 
 // UploadBatchFile uploads or replaces a file in a SAS Viya Batch file set.
 func (c *Client) UploadBatchFile(ctx context.Context, fileSetId string, fileName string, content []byte) (err error) {
-	if fileSetId == "" {
-		return &ErrInvalidParameter{Parameter: "fileSetId", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "UploadBatchFile")
-	defer span.End()
-
-	err = c.uploadBatchFileFromReader(ctx, fileSetId, fileName, bytes.NewReader(content))
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return err
-	}
-
-	return nil
+	return c.UploadBatchFileFromReader(ctx, fileSetId, fileName, bytes.NewReader(content))
 }
 
 // UploadBatchFileFromReader uploads or replaces a file in a SAS Viya Batch file set
 // from content read from r.
 func (c *Client) UploadBatchFileFromReader(ctx context.Context, fileSetId string, fileName string, r io.Reader) (err error) {
-	if fileSetId == "" {
-		return &ErrInvalidParameter{Parameter: "fileSetId", Reason: "must not be empty"}
+	if err := requireNonEmpty("fileSetId", fileSetId); err != nil {
+		return err
 	}
-
-	ctx, span := tracer.Start(ctx, "UploadBatchFileFromReader")
-	defer span.End()
-
-	err = c.uploadBatchFileFromReader(ctx, fileSetId, fileName, r)
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
+	if err := requireNonEmpty("fileName", fileName); err != nil {
 		return err
 	}
 
-	return nil
-}
-
-func (c *Client) uploadBatchFileFromReader(ctx context.Context, fileSetId string, fileName string, r io.Reader) (err error) {
-	resp, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptErrorOnly).
-		SetContentType("application/octet-stream").
-		SetBody(r).
-		Put(fmt.Sprintf("/batch/fileSets/%s/files/%s", fileSetId, url.PathEscape(fileName)))
-	if err != nil {
-		return err
-	}
-	if !resp.IsStatusSuccess() {
-		return fmt.Errorf("failed to upload batch file, status code: %d", resp.StatusCode())
-	}
-
-	return nil
+	_, err = c.do(ctx, "UploadBatchFileFromReader", apiCall{
+		method:      http.MethodPut,
+		path:        c.apiPath("/batch/fileSets/%s/files/%s", fileSetId, fileName),
+		accept:      AcceptErrorOnly,
+		body:        r,
+		contentType: "application/octet-stream",
+	})
+	return err
 }

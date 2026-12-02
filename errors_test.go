@@ -10,6 +10,18 @@ import (
 	"time"
 )
 
+func requireAPIStatus(t *testing.T, err error, want int) {
+	t.Helper()
+
+	apiErr, ok := AsAPIError(err)
+	if !ok {
+		t.Fatalf("error = %T, want *APIError", err)
+	}
+	if apiErr.StatusCode != want {
+		t.Fatalf("status code = %d, want %d (error: %v)", apiErr.StatusCode, want, err)
+	}
+}
+
 func newErrorTestClient(t *testing.T, handler http.HandlerFunc) *Client {
 	t.Helper()
 

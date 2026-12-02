@@ -3,10 +3,8 @@ package viya
 import (
 	"context"
 	"fmt"
-	"net/url"
+	"net/http"
 	"time"
-
-	"go.opentelemetry.io/otel/codes"
 )
 
 // Report describes a SAS Visual Analytics report returned by the reports service.
@@ -74,57 +72,39 @@ type reportImageJobRequest struct {
 
 // GetReports returns Visual Analytics reports visible to the caller.
 func (c *Client) GetReports(ctx context.Context, opts ListOptions) (resp ReportsResponse, err error) {
-	ctx, span := tracer.Start(ctx, "GetReports")
-	defer span.End()
-
-	r, err := c.collectionRequest(ctx, opts).
-		SetResult(&resp).
-		Get("/reports/reports")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get reports, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetReports", apiCall{
+		method: http.MethodGet,
+		path:   "/reports/reports",
+		accept: AcceptCollection,
+		query:  listQuery(opts),
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetReport returns metadata and definition for a Visual Analytics report.
 func (c *Client) GetReport(ctx context.Context, reportID string) (resp ReportDefinitionResponse, err error) {
-	if reportID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "reportID", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetReport")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptJSONError).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/reports/reports/%s", url.PathEscape(reportID)))
-	if err != nil {
+	if err := requireNonEmpty("reportID", reportID); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get report, status code: %d", r.StatusCode())
+
+	if _, err := c.do(ctx, "GetReport", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/reports/reports/%s", reportID),
+		accept: AcceptJSONError,
+		result: &resp,
+	}); err != nil {
+		return resp, err
 	}
 
 	var definition map[string]any
-	contentResp, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptJSONError).
-		SetResult(&definition).
-		Get(fmt.Sprintf("/reports/reports/%s/content", url.PathEscape(reportID)))
-	if err != nil {
+	if _, err := c.do(ctx, "GetReportContent", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/reports/reports/%s/content", reportID),
+		accept: AcceptJSONError,
+		result: &definition,
+	}); err != nil {
 		return resp, err
-	}
-	if !contentResp.IsStatusSuccess() {
-		span.SetStatus(codes.Error, contentResp.String())
-		return resp, fmt.Errorf("failed to get report content, status code: %d", contentResp.StatusCode())
 	}
 	if resp == nil {
 		return resp, fmt.Errorf("failed to decode report metadata: empty response")
@@ -136,15 +116,12 @@ func (c *Client) GetReport(ctx context.Context, reportID string) (resp ReportDef
 
 // GetReportImage creates a Visual Analytics report image rendering job.
 func (c *Client) GetReportImage(ctx context.Context, reportID string, opts ReportImageOptions) (resp ReportImageJob, err error) {
-	if reportID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "reportID", Reason: "must not be empty"}
+	if err := requireNonEmpty("reportID", reportID); err != nil {
+		return resp, err
 	}
 
-	ctx, span := tracer.Start(ctx, "GetReportImage")
-	defer span.End()
-
 	req := reportImageJobRequest{
-		ReportURI:     fmt.Sprintf("/reports/reports/%s", url.PathEscape(reportID)),
+		ReportURI:     c.apiPath("/reports/reports/%s", reportID),
 		LayoutType:    defaultReportImageLayoutType(opts),
 		SelectionType: defaultString(opts.SelectionType, "perSection"),
 		SectionIndex:  defaultReportImageSectionIndex(opts),
@@ -152,22 +129,15 @@ func (c *Client) GetReportImage(ctx context.Context, reportID string, opts Repor
 		RenderLimit:   defaultReportRenderLimit(opts.RenderLimit),
 	}
 
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptReportImageJob).
-		SetContentType(ContentTypeReportImageJob).
-		SetBody(req).
-		SetResult(&resp).
-		Post("/reportImages/jobs")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get report image, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetReportImage", apiCall{
+		method:      http.MethodPost,
+		path:        "/reportImages/jobs",
+		accept:      AcceptReportImageJob,
+		contentType: ContentTypeReportImageJob,
+		body:        req,
+		result:      &resp,
+	})
+	return resp, err
 }
 
 func defaultString(value string, fallback string) string {
