@@ -3,10 +3,7 @@ package viya
 import (
 	"context"
 	"fmt"
-	"net/url"
-
-	"go.opentelemetry.io/otel/codes"
-	"resty.dev/v3"
+	"net/http"
 )
 
 // ListOptions configures SAS Viya collection paging.
@@ -79,146 +76,105 @@ type CASTableRowsResponse struct {
 
 // GetCASServers returns CAS servers visible to the caller.
 func (c *Client) GetCASServers(ctx context.Context, opts ListOptions) (resp CASServersResponse, err error) {
-	ctx, span := tracer.Start(ctx, "GetCASServers")
-	defer span.End()
-
-	r, err := c.collectionRequest(ctx, opts).
-		SetResult(&resp).
-		Get("/casManagement/servers")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get CAS servers, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetCASServers", apiCall{
+		method: http.MethodGet,
+		path:   "/casManagement/servers",
+		accept: AcceptCollection,
+		query:  listQuery(opts),
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetCASLibs returns CAS libraries for a CAS server.
 func (c *Client) GetCASLibs(ctx context.Context, serverID string, opts ListOptions) (resp CASLibsResponse, err error) {
-	if serverID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "serverID", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetCASLibs")
-	defer span.End()
-
-	r, err := c.collectionRequest(ctx, opts).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/casManagement/servers/%s/caslibs", serverID))
-	if err != nil {
+	if err := requireNonEmpty("serverID", serverID); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get CAS libraries, status code: %d", r.StatusCode())
-	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetCASLibs", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/casManagement/servers/%s/caslibs", serverID),
+		accept: AcceptCollection,
+		query:  listQuery(opts),
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetCASTables returns tables in a CAS library.
 func (c *Client) GetCASTables(ctx context.Context, serverID string, caslibName string, opts ListOptions) (resp CASTablesResponse, err error) {
-	if serverID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "serverID", Reason: "must not be empty"}
-	}
-	if caslibName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "caslibName", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetCASTables")
-	defer span.End()
-
-	r, err := c.collectionRequest(ctx, opts).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/casManagement/servers/%s/caslibs/%s/tables", serverID, url.PathEscape(caslibName)))
-	if err != nil {
+	if err := requireNonEmpty("serverID", serverID); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get CAS tables, status code: %d", r.StatusCode())
+	if err := requireNonEmpty("caslibName", caslibName); err != nil {
+		return resp, err
 	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetCASTables", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/casManagement/servers/%s/caslibs/%s/tables", serverID, caslibName),
+		accept: AcceptCollection,
+		query:  listQuery(opts),
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetCASTableInfo returns metadata for a CAS table.
 func (c *Client) GetCASTableInfo(ctx context.Context, serverID string, caslibName string, tableName string) (resp CASTable, err error) {
-	if serverID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "serverID", Reason: "must not be empty"}
-	}
-	if caslibName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "caslibName", Reason: "must not be empty"}
-	}
-	if tableName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "tableName", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetCASTableInfo")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptJSONError).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/casManagement/servers/%s/caslibs/%s/tables/%s", serverID, url.PathEscape(caslibName), url.PathEscape(tableName)))
-	if err != nil {
+	if err := requireNonEmpty("serverID", serverID); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get CAS table info, status code: %d", r.StatusCode())
+	if err := requireNonEmpty("caslibName", caslibName); err != nil {
+		return resp, err
+	}
+	if err := requireNonEmpty("tableName", tableName); err != nil {
+		return resp, err
 	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetCASTableInfo", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/casManagement/servers/%s/caslibs/%s/tables/%s", serverID, caslibName, tableName),
+		accept: AcceptJSONError,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetCASTableColumns returns column metadata for a CAS table.
 func (c *Client) GetCASTableColumns(ctx context.Context, serverID string, caslibName string, tableName string, opts ListOptions) (resp CASTableColumnsResponse, err error) {
-	if serverID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "serverID", Reason: "must not be empty"}
-	}
-	if caslibName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "caslibName", Reason: "must not be empty"}
-	}
-	if tableName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "tableName", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetCASTableColumns")
-	defer span.End()
-
-	r, err := c.collectionRequest(ctx, opts).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/casManagement/servers/%s/caslibs/%s/tables/%s/columns", serverID, url.PathEscape(caslibName), url.PathEscape(tableName)))
-	if err != nil {
+	if err := requireNonEmpty("serverID", serverID); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get CAS table columns, status code: %d", r.StatusCode())
+	if err := requireNonEmpty("caslibName", caslibName); err != nil {
+		return resp, err
+	}
+	if err := requireNonEmpty("tableName", tableName); err != nil {
+		return resp, err
 	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetCASTableColumns", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/casManagement/servers/%s/caslibs/%s/tables/%s/columns", serverID, caslibName, tableName),
+		accept: AcceptCollection,
+		query:  listQuery(opts),
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetCASTableRows returns sample rows from a CAS table using dataTables and rowSets.
 func (c *Client) GetCASTableRows(ctx context.Context, serverID string, caslibName string, tableName string, opts ListOptions) (resp CASTableRowsResponse, err error) {
-	if serverID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "serverID", Reason: "must not be empty"}
+	if err := requireNonEmpty("serverID", serverID); err != nil {
+		return resp, err
 	}
-	if caslibName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "caslibName", Reason: "must not be empty"}
+	if err := requireNonEmpty("caslibName", caslibName); err != nil {
+		return resp, err
 	}
-	if tableName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "tableName", Reason: "must not be empty"}
+	if err := requireNonEmpty("tableName", tableName); err != nil {
+		return resp, err
 	}
-
-	ctx, span := tracer.Start(ctx, "GetCASTableRows")
-	defer span.End()
 
 	if opts.Limit <= 0 {
 		opts.Limit = 100
@@ -230,15 +186,15 @@ func (c *Client) GetCASTableRows(ctx context.Context, serverID string, caslibNam
 	}
 
 	var rowData casRowSetResponse
-	r, err := c.collectionRequest(ctx, opts).
-		SetResult(&rowData).
-		Get(fmt.Sprintf("/rowSets/tables/%s/rows", url.PathEscape(casTableID(serverID, caslibName, tableName))))
+	_, err = c.do(ctx, "GetCASTableRows", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/rowSets/tables/%s/rows", casTableID(serverID, caslibName, tableName)),
+		accept: AcceptCollection,
+		query:  listQuery(opts),
+		result: &rowData,
+	})
 	if err != nil {
 		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get CAS table rows, status code: %d", r.StatusCode())
 	}
 
 	columnNames := make([]string, 0, len(columns))
@@ -269,31 +225,24 @@ func (c *Client) GetCASTableRows(ctx context.Context, serverID string, caslibNam
 
 // GetCASTableDataColumns returns column metadata from the dataTables API.
 func (c *Client) GetCASTableDataColumns(ctx context.Context, serverID string, caslibName string, tableName string, opts ListOptions) (resp CASTableColumnsResponse, err error) {
-	if serverID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "serverID", Reason: "must not be empty"}
-	}
-	if caslibName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "caslibName", Reason: "must not be empty"}
-	}
-	if tableName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "tableName", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetCASTableDataColumns")
-	defer span.End()
-
-	r, err := c.collectionRequest(ctx, opts).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/dataTables/dataSources/%s/tables/%s/columns", url.PathEscape(casDataSourceID(serverID, caslibName)), url.PathEscape(tableName)))
-	if err != nil {
+	if err := requireNonEmpty("serverID", serverID); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get CAS data table columns, status code: %d", r.StatusCode())
+	if err := requireNonEmpty("caslibName", caslibName); err != nil {
+		return resp, err
+	}
+	if err := requireNonEmpty("tableName", tableName); err != nil {
+		return resp, err
 	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetCASTableDataColumns", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/dataTables/dataSources/%s/tables/%s/columns", casDataSourceID(serverID, caslibName), tableName),
+		accept: AcceptCollection,
+		query:  listQuery(opts),
+		result: &resp,
+	})
+	return resp, err
 }
 
 func (c *Client) getAllCASTableDataColumns(ctx context.Context, serverID string, caslibName string, tableName string) ([]CASTableColumn, error) {
@@ -316,19 +265,6 @@ type casRowSetResponse struct {
 	Items []struct {
 		Cells []any `json:"cells"`
 	} `json:"items"`
-}
-
-func (c *Client) collectionRequest(ctx context.Context, opts ListOptions) *resty.Request {
-	req := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptCollection)
-	if opts.Start > 0 {
-		req.SetQueryParam("start", fmt.Sprintf("%d", opts.Start))
-	}
-	if opts.Limit > 0 {
-		req.SetQueryParam("limit", fmt.Sprintf("%d", opts.Limit))
-	}
-	return req
 }
 
 func casDataSourceID(serverID string, caslibName string) string {

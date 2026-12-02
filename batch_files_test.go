@@ -66,7 +66,5 @@ func TestUploadBatchFileFromReaderReturnsStatusError(t *testing.T) {
 	if err == nil {
 		t.Fatal("UploadBatchFileFromReader() error = nil, want error")
 	}
-	if !strings.Contains(err.Error(), "status code: 404") {
-		t.Fatalf("error = %q, want status code 404", err.Error())
-	}
+	requireAPIStatus(t, err, http.StatusNotFound)
 }

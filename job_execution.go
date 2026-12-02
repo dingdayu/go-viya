@@ -4,10 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
-
-	"go.opentelemetry.io/otel/codes"
 )
 
 // JobExecutionError describes an error returned on a SAS Viya Job Execution job.
@@ -54,9 +53,6 @@ type jobExecutionDefinition struct {
 
 // SubmitJobExecutionCode submits SAS code as an asynchronous Job Execution job.
 func (c *Client) SubmitJobExecutionCode(ctx context.Context, req SubmitJobExecutionCodeRequest) (resp JobExecutionJob, err error) {
-	ctx, span := tracer.Start(ctx, "SubmitJobExecutionCode")
-	defer span.End()
-
 	body := jobExecutionSubmitBody{
 		Name: req.Name,
 		JobDefinition: jobExecutionDefinition{
@@ -68,104 +64,65 @@ func (c *Client) SubmitJobExecutionCode(ctx context.Context, req SubmitJobExecut
 		body.Arguments = map[string]string{"_contextName": req.ContextName}
 	}
 
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptJSONError).
-		SetContentType("application/json").
-		SetBody(body).
-		SetResult(&resp).
-		Post("/jobExecution/jobs")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to submit job execution code, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "SubmitJobExecutionCode", apiCall{
+		method: http.MethodPost,
+		path:   "/jobExecution/jobs",
+		accept: AcceptJSONError,
+		body:   body,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetJobExecutionJob returns details for a SAS Viya Job Execution job.
 func (c *Client) GetJobExecutionJob(ctx context.Context, jobID string) (resp JobExecutionJob, err error) {
-	if jobID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "jobID", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetJobExecutionJob")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptJSONError).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/jobExecution/jobs/%s", jobID))
-	if err != nil {
+	if err := requireNonEmpty("jobID", jobID); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get job execution job, status code: %d", r.StatusCode())
-	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetJobExecutionJob", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/jobExecution/jobs/%s", jobID),
+		accept: AcceptJSONError,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetJobExecutionJobs returns Job Execution jobs visible to the caller.
 func (c *Client) GetJobExecutionJobs(ctx context.Context, opts ListOptions) (resp JobExecutionJobsResponse, err error) {
-	ctx, span := tracer.Start(ctx, "GetJobExecutionJobs")
-	defer span.End()
-
-	r, err := c.collectionRequest(ctx, opts).
-		SetResult(&resp).
-		Get("/jobExecution/jobs")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get job execution jobs, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetJobExecutionJobs", apiCall{
+		method: http.MethodGet,
+		path:   "/jobExecution/jobs",
+		accept: AcceptCollection,
+		query:  listQuery(opts),
+		result: &resp,
+	})
+	return resp, err
 }
 
 // CancelJobExecutionJob cancels a Job Execution job.
 func (c *Client) CancelJobExecutionJob(ctx context.Context, jobID string) (err error) {
-	if jobID == "" {
-		return &ErrInvalidParameter{Parameter: "jobID", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "CancelJobExecutionJob")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptErrorOnly).
-		Delete(fmt.Sprintf("/jobExecution/jobs/%s", jobID))
-	if err != nil {
+	if err := requireNonEmpty("jobID", jobID); err != nil {
 		return err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return fmt.Errorf("failed to cancel job execution job, status code: %d", r.StatusCode())
-	}
 
-	return nil
+	_, err = c.do(ctx, "CancelJobExecutionJob", apiCall{
+		method: http.MethodDelete,
+		path:   c.apiPath("/jobExecution/jobs/%s", jobID),
+		accept: AcceptErrorOnly,
+	})
+	return err
 }
 
 // GetJobExecutionJobLog retrieves the log text for a Job Execution job when available.
 func (c *Client) GetJobExecutionJobLog(ctx context.Context, jobID string) (string, error) {
-	if jobID == "" {
-		return "", &ErrInvalidParameter{Parameter: "jobID", Reason: "must not be empty"}
+	if err := requireNonEmpty("jobID", jobID); err != nil {
+		return "", err
 	}
-
-	ctx, span := tracer.Start(ctx, "GetJobExecutionJobLog")
-	defer span.End()
 
 	job, err := c.GetJobExecutionJob(ctx, jobID)
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
 		return "", err
 	}
 
@@ -177,22 +134,18 @@ func (c *Client) GetJobExecutionJobLog(ctx context.Context, jobID string) (strin
 		return fmt.Sprintf("No log available. Job state: %s", job.State), nil
 	}
 
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptJobExecLog).
-		Get(logURI + "/content")
+	resp, err := c.do(ctx, "GetJobExecutionJobLog", apiCall{
+		method: http.MethodGet,
+		path:   logURI + "/content",
+		accept: AcceptJobExecLog,
+	})
 	if err != nil {
 		return "", err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return "", fmt.Errorf("failed to get job execution job log, status code: %d", r.StatusCode())
-	}
 
-	defer r.Body.Close()
-	content, err := io.ReadAll(r.Body)
+	defer resp.Body.Close()
+	content, err := io.ReadAll(resp.Body)
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
 		return "", fmt.Errorf("failed to read job execution job log: %w", err)
 	}
 

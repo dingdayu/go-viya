@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 )
 
@@ -92,7 +91,5 @@ func TestUnloadCASTableFromMemoryReturnsStatusError(t *testing.T) {
 	if err == nil {
 		t.Fatal("UnloadCASTableFromMemory() error = nil, want error")
 	}
-	if !strings.Contains(err.Error(), "failed to unload CAS table from memory, status code: 409") {
-		t.Fatalf("error = %q, want status code context", err.Error())
-	}
+	requireAPIStatus(t, err, http.StatusConflict)
 }

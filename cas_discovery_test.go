@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -89,9 +88,7 @@ func TestGetCASTableColumnsReturnsStatusError(t *testing.T) {
 	if err == nil {
 		t.Fatal("GetCASTableColumns() error = nil, want error")
 	}
-	if !strings.Contains(err.Error(), "failed to get CAS table columns, status code: 404") {
-		t.Fatalf("error = %q, want status code context", err.Error())
-	}
+	requireAPIStatus(t, err, http.StatusNotFound)
 }
 
 func TestGetCASTableRowsUsesDataTablesAndRowSets(t *testing.T) {

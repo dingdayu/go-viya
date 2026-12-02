@@ -80,9 +80,7 @@ func TestUploadCSVToCASTableReturnsConflictStatusError(t *testing.T) {
 	if err == nil {
 		t.Fatal("UploadCSVToCASTable() error = nil, want error")
 	}
-	if !strings.Contains(err.Error(), "failed to upload CSV to CAS table, status code: 409") {
-		t.Fatalf("error = %q, want 409 context", err.Error())
-	}
+	requireAPIStatus(t, err, http.StatusConflict)
 }
 
 func TestPromoteCASTableSendsScopeBody(t *testing.T) {
@@ -136,9 +134,7 @@ func TestPromoteCASTableReturnsStatusError(t *testing.T) {
 	if err == nil {
 		t.Fatal("PromoteCASTable() error = nil, want error")
 	}
-	if !strings.Contains(err.Error(), "failed to promote CAS table, status code: 404") {
-		t.Fatalf("error = %q, want 404 context", err.Error())
-	}
+	requireAPIStatus(t, err, http.StatusNotFound)
 }
 
 func readMultipartFile(t *testing.T, header *multipart.FileHeader) []byte {

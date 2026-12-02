@@ -162,7 +162,5 @@ func TestDownloadFileReturnsStatusError(t *testing.T) {
 	if err == nil {
 		t.Fatal("DownloadFile() error = nil, want error")
 	}
-	if !strings.Contains(err.Error(), "failed to download file, status code: 404") {
-		t.Fatalf("error = %q, want 404 context", err.Error())
-	}
+	requireAPIStatus(t, err, http.StatusNotFound)
 }

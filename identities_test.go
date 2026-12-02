@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 )
 
@@ -58,7 +57,5 @@ func TestGetIdentitiesUsersReturnsStatusError(t *testing.T) {
 	if err == nil {
 		t.Fatal("GetIdentitiesUsers() error = nil, want error")
 	}
-	if !strings.Contains(err.Error(), "status code: 401") {
-		t.Fatalf("error = %q, want 401", err.Error())
-	}
+	requireAPIStatus(t, err, http.StatusUnauthorized)
 }

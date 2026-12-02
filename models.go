@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
+	"net/http"
 	"time"
-
-	"go.opentelemetry.io/otel/codes"
 )
 
 // MLProject describes a SAS Viya AutoML pipeline automation project.
@@ -130,172 +128,112 @@ func NewScoreDataRequest(inputs ...ScoreInput) ScoreDataRequest {
 
 // GetMLProjects returns AutoML projects visible to the caller.
 func (c *Client) GetMLProjects(ctx context.Context, opts ListOptions) (resp MLProjectsResponse, err error) {
-	ctx, span := tracer.Start(ctx, "GetMLProjects")
-	defer span.End()
-
-	r, err := c.collectionRequest(ctx, opts).
-		SetResult(&resp).
-		Get("/mlPipelineAutomation/projects")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get ML projects, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetMLProjects", apiCall{
+		method: http.MethodGet,
+		path:   "/mlPipelineAutomation/projects",
+		accept: AcceptCollection,
+		query:  listQuery(opts),
+		result: &resp,
+	})
+	return resp, err
 }
 
 // CreateMLProject creates a new AutoML project.
 func (c *Client) CreateMLProject(ctx context.Context, req CreateMLProjectRequest) (resp MLProject, err error) {
-	if req.Name == "" {
-		return resp, &ErrInvalidParameter{Parameter: "Name", Reason: "must not be empty"}
-	}
-	if req.DataTableURI == "" {
-		return resp, &ErrInvalidParameter{Parameter: "DataTableURI", Reason: "must not be empty"}
-	}
-	if req.AnalyticsProjectAttributes.TargetVariable == "" {
-		return resp, &ErrInvalidParameter{Parameter: "AnalyticsProjectAttributes.TargetVariable", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "CreateMLProject")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptJSONError).
-		SetContentType("application/json").
-		SetBody(req).
-		SetResult(&resp).
-		Post("/mlPipelineAutomation/projects")
-	if err != nil {
+	if err := requireNonEmpty("Name", req.Name); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to create ML project, status code: %d", r.StatusCode())
+	if err := requireNonEmpty("DataTableURI", req.DataTableURI); err != nil {
+		return resp, err
+	}
+	if err := requireNonEmpty("AnalyticsProjectAttributes.TargetVariable", req.AnalyticsProjectAttributes.TargetVariable); err != nil {
+		return resp, err
 	}
 
-	return resp, nil
+	_, err = c.do(ctx, "CreateMLProject", apiCall{
+		method: http.MethodPost,
+		path:   "/mlPipelineAutomation/projects",
+		accept: AcceptJSONError,
+		body:   req,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // RunMLProject runs pipeline automation for an AutoML project.
 func (c *Client) RunMLProject(ctx context.Context, projectID string) (resp MLProject, err error) {
-	if projectID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "projectID", Reason: "must not be empty"}
+	if err := requireNonEmpty("projectID", projectID); err != nil {
+		return resp, err
 	}
 
-	ctx, span := tracer.Start(ctx, "RunMLProject")
-	defer span.End()
-
 	var projectPayload json.RawMessage
-	projectPath := fmt.Sprintf("/mlPipelineAutomation/projects/%s", url.PathEscape(projectID))
-	getResp, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptMLProject).
-		SetResult(&projectPayload).
-		Get(projectPath)
+	projectPath := c.apiPath("/mlPipelineAutomation/projects/%s", projectID)
+	getResp, err := c.do(ctx, "GetMLProject", apiCall{
+		method: http.MethodGet,
+		path:   projectPath,
+		accept: AcceptMLProject,
+		result: &projectPayload,
+	})
 	if err != nil {
 		return resp, err
 	}
-	if !getResp.IsStatusSuccess() {
-		span.SetStatus(codes.Error, getResp.String())
-		return resp, fmt.Errorf("failed to get ML project, status code: %d", getResp.StatusCode())
-	}
 	if err := json.Unmarshal(projectPayload, &resp); err != nil {
-		span.SetStatus(codes.Error, err.Error())
 		return resp, fmt.Errorf("failed to decode ML project: %w", err)
 	}
 
-	putReq := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptMLProject).
-		SetHeader("Accept-Language", "en").
-		SetContentType(AcceptMLProject).
-		SetQueryParam("action", "retrainProject").
-		SetBody(projectPayload).
-		SetResult(&resp)
-	if etag := getResp.Header().Get("etag"); etag != "" {
-		putReq.SetHeader("If-Match", etag)
-	}
-
-	putResp, err := putReq.Put(projectPath)
-	if err != nil {
-		return resp, err
-	}
-	if !putResp.IsStatusSuccess() {
-		span.SetStatus(codes.Error, putResp.String())
-		return resp, fmt.Errorf("failed to run ML project pipeline, status code: %d", putResp.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "RunMLProject", apiCall{
+		method:      http.MethodPut,
+		path:        projectPath,
+		accept:      AcceptMLProject,
+		contentType: AcceptMLProject,
+		ifMatch:     getResp.Header().Get("etag"),
+		headers:     map[string]string{"Accept-Language": "en"},
+		query:       map[string]string{"action": "retrainProject"},
+		body:        projectPayload,
+		result:      &resp,
+	})
+	return resp, err
 }
 
 // GetRegisteredModels returns models in the repository visible to the caller.
 func (c *Client) GetRegisteredModels(ctx context.Context, opts ListOptions) (resp RegisteredModelsResponse, err error) {
-	ctx, span := tracer.Start(ctx, "GetRegisteredModels")
-	defer span.End()
-
-	r, err := c.collectionRequest(ctx, opts).
-		SetResult(&resp).
-		Get("/modelRepository/models")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get registered models, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetRegisteredModels", apiCall{
+		method: http.MethodGet,
+		path:   "/modelRepository/models",
+		accept: AcceptCollection,
+		query:  listQuery(opts),
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetModelsAndDecisions returns published MAS modules visible to the caller.
 func (c *Client) GetModelsAndDecisions(ctx context.Context, opts ListOptions) (resp ModelsAndDecisionsResponse, err error) {
-	ctx, span := tracer.Start(ctx, "GetModelsAndDecisions")
-	defer span.End()
-
-	r, err := c.collectionRequest(ctx, opts).
-		SetResult(&resp).
-		Get("/microanalyticScore/modules")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get models and decisions, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetModelsAndDecisions", apiCall{
+		method: http.MethodGet,
+		path:   "/microanalyticScore/modules",
+		accept: AcceptCollection,
+		query:  listQuery(opts),
+		result: &resp,
+	})
+	return resp, err
 }
 
 // ScoreData scores input data through a MAS module step.
 func (c *Client) ScoreData(ctx context.Context, moduleID string, stepID string, req ScoreDataRequest) (resp map[string]any, err error) {
-	if moduleID == "" {
-		return nil, &ErrInvalidParameter{Parameter: "moduleID", Reason: "must not be empty"}
-	}
-	if stepID == "" {
-		return nil, &ErrInvalidParameter{Parameter: "stepID", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "ScoreData")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptJSONError).
-		SetContentType("application/json").
-		SetBody(req).
-		SetResult(&resp).
-		Post(fmt.Sprintf("/microanalyticScore/modules/%s/steps/%s", url.PathEscape(moduleID), url.PathEscape(stepID)))
-	if err != nil {
+	if err := requireNonEmpty("moduleID", moduleID); err != nil {
 		return nil, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return nil, fmt.Errorf("failed to score data, status code: %d", r.StatusCode())
+	if err := requireNonEmpty("stepID", stepID); err != nil {
+		return nil, err
 	}
 
-	return resp, nil
+	_, err = c.do(ctx, "ScoreData", apiCall{
+		method: http.MethodPost,
+		path:   c.apiPath("/microanalyticScore/modules/%s/steps/%s", moduleID, stepID),
+		accept: AcceptJSONError,
+		body:   req,
+		result: &resp,
+	})
+	return resp, err
 }

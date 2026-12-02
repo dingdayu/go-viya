@@ -3,11 +3,10 @@ package viya
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
-	"net/url"
+	"net/http"
 
-	"go.opentelemetry.io/otel/codes"
+	resty "resty.dev/v3"
 )
 
 // SAS Viya CAS Management API reference:
@@ -36,72 +35,52 @@ func (c *Client) UploadCSVToCASTable(ctx context.Context, serverID string, casli
 // The CSV data should include a header row. The target table is created in
 // caslibName on serverID using the supplied tableName.
 func (c *Client) UploadCSVToCASTableFromReader(ctx context.Context, serverID string, caslibName string, tableName string, r io.Reader) (resp CASTable, err error) {
-	if serverID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "serverID", Reason: "must not be empty"}
-	}
-	if caslibName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "caslibName", Reason: "must not be empty"}
-	}
-	if tableName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "tableName", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "UploadCSVToCASTableFromReader")
-	defer span.End()
-
-	httpResp, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptJSONError).
-		SetMultipartFormData(map[string]string{
-			"tableName":         tableName,
-			"format":            "csv",
-			"containsHeaderRow": "true",
-		}).
-		SetMultipartField("file", "data.csv", "text/csv", r).
-		SetResult(&resp).
-		Post(fmt.Sprintf("/casManagement/servers/%s/caslibs/%s/tables", serverID, url.PathEscape(caslibName)))
-	if err != nil {
+	if err := requireNonEmpty("serverID", serverID); err != nil {
 		return resp, err
 	}
-	if !httpResp.IsStatusSuccess() {
-		span.SetStatus(codes.Error, httpResp.String())
-		return resp, fmt.Errorf("failed to upload CSV to CAS table, status code: %d", httpResp.StatusCode())
+	if err := requireNonEmpty("caslibName", caslibName); err != nil {
+		return resp, err
+	}
+	if err := requireNonEmpty("tableName", tableName); err != nil {
+		return resp, err
 	}
 
-	return resp, nil
+	_, err = c.do(ctx, "UploadCSVToCASTableFromReader", apiCall{
+		method: http.MethodPost,
+		path:   c.apiPath("/casManagement/servers/%s/caslibs/%s/tables", serverID, caslibName),
+		accept: AcceptJSONError,
+		prepare: func(req *resty.Request) {
+			req.SetMultipartFormData(map[string]string{
+				"tableName":         tableName,
+				"format":            "csv",
+				"containsHeaderRow": "true",
+			}).SetMultipartField("file", "data.csv", "text/csv", r)
+		},
+		result: &resp,
+	})
+	return resp, err
 }
 
 // PromoteCASTable promotes a CAS table to global scope.
 //
 // A promoted table is visible outside the session that created it.
 func (c *Client) PromoteCASTable(ctx context.Context, serverID string, caslibName string, tableName string) (resp CASTable, err error) {
-	if serverID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "serverID", Reason: "must not be empty"}
-	}
-	if caslibName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "caslibName", Reason: "must not be empty"}
-	}
-	if tableName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "tableName", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "PromoteCASTable")
-	defer span.End()
-
-	httpResp, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptJSONError).
-		SetContentType("application/json").
-		SetBody(map[string]any{"scope": "global"}).
-		SetResult(&resp).
-		Post(fmt.Sprintf("/casManagement/servers/%s/caslibs/%s/tables/%s", serverID, url.PathEscape(caslibName), url.PathEscape(tableName)))
-	if err != nil {
+	if err := requireNonEmpty("serverID", serverID); err != nil {
 		return resp, err
 	}
-	if !httpResp.IsStatusSuccess() {
-		span.SetStatus(codes.Error, httpResp.String())
-		return resp, fmt.Errorf("failed to promote CAS table, status code: %d", httpResp.StatusCode())
+	if err := requireNonEmpty("caslibName", caslibName); err != nil {
+		return resp, err
+	}
+	if err := requireNonEmpty("tableName", tableName); err != nil {
+		return resp, err
 	}
 
-	return resp, nil
+	_, err = c.do(ctx, "PromoteCASTable", apiCall{
+		method: http.MethodPost,
+		path:   c.apiPath("/casManagement/servers/%s/caslibs/%s/tables/%s", serverID, caslibName, tableName),
+		accept: AcceptJSONError,
+		body:   map[string]any{"scope": "global"},
+		result: &resp,
+	})
+	return resp, err
 }
