@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 
 	resty "resty.dev/v3"
 )
+
+const defaultTimeout = 2 * time.Minute
 
 // ParseURL creates a Client option from the given SAS Viya base URL.
 // The base URL should be the root of a SAS Viya deployment, without a trailing service path.
@@ -27,6 +30,8 @@ type clientOptions struct {
 	rt             http.RoundTripper
 	tokenProvider  TokenProvider
 	authMiddleware resty.RequestMiddleware
+	timeout        time.Duration
+	retryCount     int
 }
 
 // WithRoundTripper configures the HTTP transport used by the underlying Resty client.
@@ -34,6 +39,34 @@ type clientOptions struct {
 func WithRoundTripper(rt http.RoundTripper) Option {
 	return func(o *clientOptions) {
 		o.rt = rt
+	}
+}
+
+// WithTimeout sets the per-request timeout for API calls.
+//
+// The default is two minutes. A zero or negative duration disables the timeout;
+// callers should then rely on context deadlines.
+func WithTimeout(timeout time.Duration) Option {
+	return func(o *clientOptions) {
+		if timeout < 0 {
+			timeout = 0
+		}
+		o.timeout = timeout
+	}
+}
+
+// WithRetry enables retries for idempotent requests that fail with HTTP 429,
+// 502, 503, or 504, or with a retryable transport error.
+//
+// count is the number of retries after the first attempt; zero disables retries.
+// Retry-After is honored when the server provides it. Non-idempotent requests
+// such as POST are never retried automatically.
+func WithRetry(count int) Option {
+	return func(o *clientOptions) {
+		if count < 0 {
+			count = 0
+		}
+		o.retryCount = count
 	}
 }
 
@@ -86,6 +119,7 @@ func NewClient(ctx context.Context, opts ...Option) *Client {
 		rt:             nil,
 		tokenProvider:  nil,
 		authMiddleware: nil,
+		timeout:        defaultTimeout,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -96,9 +130,16 @@ func NewClient(ctx context.Context, opts ...Option) *Client {
 	if cfg.baseURL == nil {
 		panic("viya: WithBaseURL option is required")
 	}
-	client := resty.New().SetBaseURL(cfg.baseURL.String())
+	client := resty.New().
+		SetBaseURL(cfg.baseURL.String()).
+		SetTimeout(cfg.timeout)
 	if cfg.rt != nil {
 		client.SetTransport(cfg.rt)
+	}
+	if cfg.retryCount > 0 {
+		client.SetRetryCount(cfg.retryCount).
+			SetRetryDefaultConditions(true).
+			AddRetryConditions(retryableStatus)
 	}
 
 	result := &Client{
@@ -125,6 +166,32 @@ func NewClient(ctx context.Context, opts ...Option) *Client {
 	}
 
 	return result
+}
+
+// Close releases idle connections held by the underlying HTTP client.
+//
+// Close is optional for short-lived programs. Long-lived services should call
+// it when the client is no longer used.
+func (c *Client) Close() error {
+	if c == nil || c.client == nil {
+		return nil
+	}
+	return c.client.Close()
+}
+
+func retryableStatus(res *resty.Response, _ error) bool {
+	if res == nil {
+		return false
+	}
+	switch res.StatusCode() {
+	case http.StatusTooManyRequests,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
 }
 
 // TokenURL returns the SAS Logon OAuth2 token endpoint for the client's base URL.

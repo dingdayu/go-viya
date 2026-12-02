@@ -101,15 +101,34 @@ if err != nil {
 }
 ```
 
+### Timeouts, retries, and connection cleanup (available)
+
+API requests now have a default two-minute timeout. Adjust it with
+`WithTimeout`; pass zero to disable it and rely on context deadlines.
+
+```go
+client := viya.NewClient(ctx,
+    viya.WithBaseURL(u),
+    viya.WithTimeout(30*time.Second),
+    viya.WithRetry(3),
+)
+defer client.Close()
+```
+
+`WithRetry(n)` retries idempotent requests up to `n` times after the first
+attempt when the response is 429, 502, 503, or 504, or when the transport error
+is retryable. `Retry-After` is honored. POST requests are never retried
+automatically. Retries are opt-in: without `WithRetry`, a request is attempted
+once.
+
+Long-lived services should call `Client.Close` when the client is retired so
+idle connections are released.
+
 ### Planned for v0.9
 
 The following items are part of the v0.9 milestone and will be announced in the
 release notes:
 
-- A default HTTP timeout and `WithTimeout` to override it. Until this lands, set
-  a context deadline on every call.
-- Opt-in retries for idempotent requests on 429/502/503/504, honoring
-  `Retry-After`.
 - Pagination: `ListOptions` on every collection helper and a `ListAll` iterator.
 - Hypermedia safety: cross-origin `href` values are rejected before an
   authenticated request is sent.
