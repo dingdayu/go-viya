@@ -10,7 +10,11 @@ import (
 	resty "resty.dev/v3"
 )
 
-const defaultTimeout = 2 * time.Minute
+const (
+	defaultTimeout = 2 * time.Minute
+	retryBaseDelay = 100 * time.Millisecond
+	retryMaxDelay  = 2 * time.Second
+)
 
 // ParseURL creates a Client option from the given SAS Viya base URL.
 // The base URL should be the root of a SAS Viya deployment, without a trailing service path.
@@ -59,7 +63,7 @@ func WithTimeout(timeout time.Duration) Option {
 // 502, 503, or 504, or with a retryable transport error.
 //
 // count is the number of retries after the first attempt; zero disables retries.
-// Retry-After is honored when the server provides it. Non-idempotent requests
+// Retry-After is honored for every retryable response. Non-idempotent requests
 // such as POST are never retried automatically.
 func WithRetry(count int) Option {
 	return func(o *clientOptions) {
@@ -143,6 +147,7 @@ func NewClient(ctx context.Context, opts ...Option) *Client {
 	if cfg.retryCount > 0 {
 		client.SetRetryCount(cfg.retryCount).
 			SetRetryDefaultConditions(true).
+			SetRetryDelayStrategy(retryDelay).
 			AddRetryConditions(retryableStatus)
 	}
 
@@ -187,6 +192,30 @@ func (c *Client) Close() error {
 		httpClient.CloseIdleConnections()
 	}
 	return c.client.Close()
+}
+
+// retryDelay honors Retry-After for every retryable response, not only the
+// statuses Resty handles internally, and otherwise uses capped exponential
+// backoff.
+func retryDelay(res *resty.Response, _ error) (time.Duration, error) {
+	if res != nil {
+		if delay := parseRetryAfter(res.Header().Get("Retry-After")); delay > 0 {
+			return delay, nil
+		}
+	}
+
+	attempt := 1
+	if res != nil && res.Request != nil && res.Request.Attempt > 1 {
+		attempt = res.Request.Attempt
+	}
+	delay := retryBaseDelay
+	for i := 1; i < attempt && delay < retryMaxDelay; i++ {
+		delay *= 2
+	}
+	if delay > retryMaxDelay {
+		delay = retryMaxDelay
+	}
+	return delay, nil
 }
 
 func retryableStatus(res *resty.Response, _ error) bool {
