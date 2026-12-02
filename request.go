@@ -23,6 +23,7 @@ type apiCall struct {
 	result      any
 	contentType string
 	ifMatch     string
+	headers     map[string]string
 	query       map[string]string
 }
 
@@ -48,6 +49,9 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*resty.R
 	}
 	if in.ifMatch != "" {
 		req.SetHeader("If-Match", in.ifMatch)
+	}
+	for key, value := range in.headers {
+		req.SetHeader(key, value)
 	}
 	for key, value := range in.query {
 		req.SetQueryParam(key, value)

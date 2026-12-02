@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -162,7 +161,7 @@ func TestGetComputeJobStateReturnsStatusError(t *testing.T) {
 	if err == nil {
 		t.Fatal("GetComputeJobState() error = nil, want error")
 	}
-	if !strings.Contains(err.Error(), "status code: 404") {
-		t.Fatalf("error = %q, want status code 404", err.Error())
+	if !IsNotFound(err) {
+		t.Fatalf("error = %q, want HTTP 404 API error", err)
 	}
 }
