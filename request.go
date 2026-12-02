@@ -67,7 +67,7 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*resty.R
 
 	if !resp.IsStatusSuccess() {
 		apiErr := newAPIError(operation, resp)
-		span.RecordError(apiErr)
+		span.RecordError(apiErr.spanError())
 		span.SetStatus(codes.Error, apiErr.Summary())
 		return resp, apiErr
 	}

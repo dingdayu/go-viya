@@ -59,6 +59,13 @@ func (e *APIError) Summary() string {
 	return fmt.Sprintf("%s: HTTP %d", e.Operation, e.StatusCode)
 }
 
+// spanError returns a payload-free error for OpenTelemetry exception events.
+// The full message and body remain available on the returned *APIError, but
+// must not be copied into traces or logs by default.
+func (e *APIError) spanError() error {
+	return errors.New(e.Summary())
+}
+
 // Is reports whether target matches the error. A 401 response matches
 // ErrViyaAuthFailed so callers can keep one authentication check.
 func (e *APIError) Is(target error) bool {
@@ -136,10 +143,13 @@ func (e *APIError) populateFromBody(body []byte) {
 	}
 
 	if e.Message == "" {
-		e.Message = strings.TrimSpace(string(body))
+		// Do not copy the raw response body into Message. It may contain
+		// deployment data, and Error() is commonly written to logs. Callers
+		// that need the raw payload can inspect Body explicitly.
+		e.Message = http.StatusText(e.StatusCode)
 	}
 	if e.Message == "" {
-		e.Message = http.StatusText(e.StatusCode)
+		e.Message = fmt.Sprintf("HTTP %d", e.StatusCode)
 	}
 	if len(e.Message) > 512 {
 		e.Message = e.Message[:512]

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -120,8 +121,14 @@ func TestAPIErrorFromPlainTextWithRetryAfter(t *testing.T) {
 	if !ok {
 		t.Fatalf("error = %T, want *APIError", err)
 	}
-	if apiErr.Message != "upstream unavailable" {
-		t.Errorf("Message = %q, want plain-text body", apiErr.Message)
+	if apiErr.Message != http.StatusText(http.StatusServiceUnavailable) {
+		t.Errorf("Message = %q, want status text", apiErr.Message)
+	}
+	if !strings.Contains(string(apiErr.Body), "upstream unavailable") {
+		t.Errorf("Body = %q, want the raw plain-text body", apiErr.Body)
+	}
+	if strings.Contains(err.Error(), "upstream unavailable") {
+		t.Error("Error() contains the raw body, want a payload-free message")
 	}
 	if apiErr.RetryAfter != 2*time.Minute {
 		t.Errorf("RetryAfter = %v, want 2m", apiErr.RetryAfter)
@@ -173,5 +180,38 @@ func TestAPIErrorSummaryDoesNotContainBody(t *testing.T) {
 	}
 	if got, want := apiErr.Summary(), "GetThing: HTTP 500"; got != want {
 		t.Fatalf("Summary() = %q, want %q", got, want)
+	}
+	if strings.Contains(apiErr.spanError().Error(), "sensitive") {
+		t.Fatalf("spanError() = %q, want a payload-free message", apiErr.spanError())
+	}
+}
+
+func TestAPIErrorParsesBodyLargerThanRetainedLimit(t *testing.T) {
+	t.Parallel()
+
+	details := strings.Repeat("x", maxErrorBodyBytes+1024)
+	client := newErrorTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", AcceptSASError)
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"message":"too many values","details":["` + details + `"],"error":{"code":"tooMany"}}`))
+	})
+
+	_, err := client.GetBatchJobInfo(t.Context(), "job-1")
+	if err == nil {
+		t.Fatal("GetBatchJobInfo() error = nil, want API error")
+	}
+
+	apiErr, ok := AsAPIError(err)
+	if !ok {
+		t.Fatalf("error = %T, want *APIError", err)
+	}
+	if apiErr.Code != "tooMany" || apiErr.Message != "too many values" {
+		t.Errorf("Code/Message = %q/%q, want parsed fields from the full body", apiErr.Code, apiErr.Message)
+	}
+	if len(apiErr.Details) != 1 || len(apiErr.Details[0]) != len(details) {
+		t.Errorf("Details length = %d, want the full details payload", len(apiErr.Details))
+	}
+	if len(apiErr.Body) != maxErrorBodyBytes {
+		t.Errorf("Body length = %d, want %d", len(apiErr.Body), maxErrorBodyBytes)
 	}
 }
