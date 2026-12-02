@@ -274,6 +274,7 @@ go test ./...
 ```
 
 For release notes and commit conventions, see [docs/release.md](docs/release.md).
+For upgrade and migration guidance, see [docs/upgrade.md](docs/upgrade.md).
 
 ## License
 

@@ -1,0 +1,191 @@
+# Upgrade Guide
+
+This guide describes the migration path for `go-viya` from v0.8 through v1.0.
+Sections marked **planned** are not available yet; they are published early so
+downstream users can schedule work. The authoritative checklist for each phase is
+tracked in the roadmap issue.
+
+## Status
+
+| Release | Status | Tracking |
+| --- | --- | --- |
+| v0.9.0 | In progress | #40 |
+| v0.10.0 | Planned | #41 |
+| v1.0.0 | Planned | #42 |
+
+Roadmap: #43.
+
+## Versioning and module path
+
+- The module path is `github.com/dingdayu/go-viya` for v0.x and v1.0. No `/vN`
+  suffix is added until a future v2.0.0.
+- Below v1.0, a minor release (`v0.9.0`, `v0.10.0`) may contain documented
+  breaking changes. Patch releases do not.
+- Pin the version you depend on:
+
+  ```bash
+  go get github.com/dingdayu/go-viya@v0.9.3
+  ```
+
+- If you need to stay on the old API while adopting v0.10, pin `v0.9.x` and
+  migrate when your release cycle allows it.
+- Releases are tagged from `main` by Release Please. There is no separate
+  long-lived release branch unless a patch must ship after the next minor has
+  started.
+
+## v0.8 → v0.9
+
+v0.9 focuses on behavior, not renames. Code that only checks `err != nil`
+continues to compile.
+
+### Typed API errors (available)
+
+Endpoint helpers that use the shared request executor return `*viya.APIError`
+for non-2xx responses. The error includes the operation, HTTP status, SAS error
+code/message/details, request ID, `Retry-After`, and a truncated raw body.
+During v0.9 the remaining services are migrated to the same executor; an endpoint
+that has not been migrated yet can still return a legacy string error, so keep
+`err != nil` checks until the release notes say the migration is complete.
+
+Before:
+
+```go
+if err != nil {
+    // string matching was the only option
+    if strings.Contains(err.Error(), "status code: 404") {
+        // not found
+    }
+}
+```
+
+After:
+
+```go
+var apiErr *viya.APIError
+if errors.As(err, &apiErr) {
+    log.Printf("operation=%s status=%d code=%s", apiErr.Operation, apiErr.StatusCode, apiErr.Code)
+}
+
+switch {
+case viya.IsNotFound(err):
+    // 404
+case viya.IsConflict(err):
+    // 409
+case viya.IsRateLimited(err):
+    // 429; apiErr.RetryAfter may be set
+case viya.IsServerError(err):
+    // 5xx
+}
+```
+
+Notes:
+
+- `errors.Is(err, viya.ErrViyaAuthFailed)` is true for HTTP 401 responses, so
+  existing authentication checks keep working.
+- `APIError.Error()` deliberately does not include `APIError.Body`. The body is
+  available for diagnostics but may contain deployment data; do not log it by
+  default.
+- A response that is not a SAS error payload falls back to the plain-text body,
+  then to `http.StatusText`.
+
+### `GetConfiguration` failures (available)
+
+`GetConfiguration` now returns an error for 4xx/5xx responses instead of
+returning the error body as a successful string. Code that previously parsed the
+returned body must check the error first.
+
+```go
+body, err := client.GetConfiguration(ctx, "sas.identities.providers.ldap.user")
+if err != nil {
+    return err
+}
+```
+
+### Planned for v0.9
+
+The following items are part of the v0.9 milestone and will be announced in the
+release notes:
+
+- A default HTTP timeout and `WithTimeout` to override it. Until this lands, set
+  a context deadline on every call.
+- Opt-in retries for idempotent requests on 429/502/503/504, honoring
+  `Retry-After`.
+- Pagination: `ListOptions` on every collection helper and a `ListAll` iterator.
+- Hypermedia safety: cross-origin `href` values are rejected before an
+  authenticated request is sent.
+- Waiters: immediate first poll and a shared poll helper.
+
+## v0.9 → v0.10
+
+v0.10 is the deliberate pre-1.0 breaking release. Every change below will be
+listed in the v0.10 release notes with a before/after snippet.
+
+### Constructor
+
+```go
+// v0.9
+client := viya.NewClient(ctx, viya.WithBaseURL(u))
+
+// v0.10
+client, err := viya.New(viya.WithBaseURL(u))
+if err != nil {
+    return err
+}
+```
+
+The base URL is validated and normalized. The unused `ctx` parameter is removed.
+
+### Public middleware type
+
+`WithAuthMiddleware(resty.RequestMiddleware)` is replaced by a library-owned
+`WithRequestMiddleware` type. Applications that only use `WithTokenProvider` need
+no change.
+
+### Renames
+
+| v0.9 | v0.10 | Notes |
+| --- | --- | --- |
+| `IdentitiesUsers` | `IdentityUser` | Single user type |
+| `IdentitiesUsersResp` | `IdentityUsersResponse` | Collection |
+| `BatchFileResponse` | `BatchFilesResponse` | Collection |
+| `GetBatchFile` | `GetBatchFiles` | Returns a collection |
+| `ErrInvalidParameter` | `InvalidParameterError` | Type alias kept for one minor |
+| `Metadata` | removed | Unused exported type |
+| `ProviderId` | `ProviderID` | Struct field |
+| `CreationTime` | `CreationTimeStamp` | Compute types |
+| `ReturnCode int` | `ReturnCode *int` | Distinguishes missing from 0 |
+| `sessionId` / `jobId` | `sessionID` / `jobID` | Parameter names; callers are unaffected |
+
+### Other breaking changes
+
+- `GetConfiguration` returns a typed collection instead of a raw string.
+- `ReportDefinitionResponse` becomes a struct with `Metadata` and `Definition`.
+- `If-Match` becomes a request option; responses expose `ETag`.
+- Streaming downloads are added: `DownloadFileTo` and `OpenFile`.
+- `examples/viya-cli` moves to its own Go module; install it from that module.
+- The `go` directive is lowered to the real minimum (1.24) and a CI matrix is
+  added.
+- The process-wide default client is deprecated.
+
+## v0.10 → v1.0
+
+No breaking changes are planned. v1.0 freezes exported names, signatures, error
+sentinels, and JSON field semantics. After v1.0, breaking changes require a new
+major version, and a v2 requires the module path to become
+`github.com/dingdayu/go-viya/v2`.
+
+## Pinning, rollback, and retraction
+
+- Pin an exact minor until you have applied this guide:
+  `go get github.com/dingdayu/go-viya@v0.9.3`.
+- To roll back, pin the previous release:
+  `go get github.com/dingdayu/go-viya@v0.8.1`.
+- A withdrawn release is handled with `retract` in `go.mod` plus a new patch
+  release. Deleting a tag does not withdraw a version that the module proxy has
+  already cached.
+
+## Getting help
+
+Open an issue with the release version, the operation name, and the `APIError`
+status/code. Do not include tokens, tenant URLs, or response bodies that contain
+customer data.
