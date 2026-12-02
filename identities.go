@@ -36,12 +36,17 @@ type IdentitiesUsers struct {
 type IdentitiesUsersResp = ListResponse[IdentitiesUsers]
 
 // GetIdentitiesUsers returns up to 100 SAS Viya identity users.
-func (c *Client) GetIdentitiesUsers(ctx context.Context) (identitiesUserResp IdentitiesUsersResp, err error) {
+func (c *Client) GetIdentitiesUsers(ctx context.Context, opts ...ListOptions) (identitiesUserResp IdentitiesUsersResp, err error) {
+	options := firstListOptions(opts)
+	if options.Limit <= 0 {
+		options.Limit = 100
+	}
+
 	_, err = c.do(ctx, "GetIdentitiesUsers", apiCall{
 		method: http.MethodGet,
 		path:   "/identities/users",
 		accept: AcceptCollection,
-		query:  map[string]string{"limit": "100"},
+		query:  listQuery(options),
 		result: &identitiesUserResp,
 	})
 	return identitiesUserResp, err

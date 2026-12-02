@@ -270,3 +270,59 @@ func TestWaitBatchJobCompletedReturnsContextError(t *testing.T) {
 		t.Fatalf("requests = %d, want 0", got)
 	}
 }
+
+func TestGetBatchJobsListAcceptsPaging(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.RawQuery, "limit=10&start=5"; got != want {
+			t.Fatalf("query = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"count":0,"items":[]}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	if _, err := client.GetBatchJobsList(t.Context(), ListOptions{Start: 5, Limit: 10}); err != nil {
+		t.Fatalf("GetBatchJobsList() error = %v", err)
+	}
+}
+
+func TestWaitBatchJobCompletedPollsImmediately(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"job-1","state":"completed"}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	start := time.Now()
+	job, err := client.WaitBatchJobCompleted(t.Context(), "job-1", time.Hour)
+	if err != nil {
+		t.Fatalf("WaitBatchJobCompleted() error = %v", err)
+	}
+	if job.State != "completed" {
+		t.Fatalf("state = %q, want completed", job.State)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("elapsed = %v, want an immediate first poll", elapsed)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("requests = %d, want 1", got)
+	}
+}

@@ -36,11 +36,12 @@ type BatchJob struct {
 type BatchJobsResponse = ListResponse[BatchJob]
 
 // GetBatchJobsList returns SAS Viya Batch jobs visible to the caller.
-func (c *Client) GetBatchJobsList(ctx context.Context) (resp BatchJobsResponse, err error) {
+func (c *Client) GetBatchJobsList(ctx context.Context, opts ...ListOptions) (resp BatchJobsResponse, err error) {
 	_, err = c.do(ctx, "GetBatchJobsList", apiCall{
 		method: http.MethodGet,
 		path:   "/batch/jobs",
 		accept: AcceptCollection,
+		query:  listQuery(firstListOptions(opts)),
 		result: &resp,
 	})
 	return resp, err
@@ -202,26 +203,19 @@ func (c *Client) CancelBatchJob(ctx context.Context, jobID string) (err error) {
 //   - 2s for batch processing
 //   - 5s for background monitoring
 func (c *Client) WaitBatchJobCompleted(ctx context.Context, jobID string, interval time.Duration) (jobInfo BatchJob, err error) {
-	if jobID == "" {
-		return jobInfo, &ErrInvalidParameter{Parameter: "jobID", Reason: "must not be empty"}
+	if err := requireNonEmpty("jobID", jobID); err != nil {
+		return jobInfo, err
 	}
 
 	ctx, span := tracer.Start(ctx, "WaitBatchJobCompleted")
 	defer span.End()
 
-	for {
-		select {
-		case <-ctx.Done():
-			return jobInfo, ctx.Err()
-		case <-time.After(interval):
-			nextJobInfo, err := c.GetBatchJobInfo(ctx, jobID)
-			if err != nil {
-				return jobInfo, err
-			}
-			jobInfo = nextJobInfo
-			if jobInfo.State == "completed" || jobInfo.State == "failed" {
-				return jobInfo, nil
-			}
-		}
-	}
+	return waitForState(ctx, interval,
+		func(ctx context.Context) (BatchJob, error) {
+			return c.GetBatchJobInfo(ctx, jobID)
+		},
+		func(job BatchJob) bool {
+			return job.State == "completed" || job.State == "failed"
+		},
+	)
 }

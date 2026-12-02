@@ -58,11 +58,12 @@ func (c *Client) CreateComputeSession(ctx context.Context, contextID string, req
 }
 
 // GetComputeSessionsList returns active SAS Viya Compute sessions visible to the caller.
-func (c *Client) GetComputeSessionsList(ctx context.Context) (resp ComputeSessionsResponse, err error) {
+func (c *Client) GetComputeSessionsList(ctx context.Context, opts ...ListOptions) (resp ComputeSessionsResponse, err error) {
 	_, err = c.do(ctx, "GetComputeSessionsList", apiCall{
 		method:  http.MethodGet,
 		path:    "/compute/sessions",
 		accept:  AcceptCollection,
+		query:   listQuery(firstListOptions(opts)),
 		headers: map[string]string{"Accept-Item": "application/vnd.sas.compute.session+json"},
 		result:  &resp,
 	})

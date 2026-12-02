@@ -151,6 +151,35 @@ func (c *Client) SetComputeJobState(ctx context.Context, sessionId string, jobId
 	return strings.TrimSpace(resp.String()), nil
 }
 
+// WaitComputeJobCompleted polls a SAS Viya Compute job until it reaches a
+// terminal state. It performs the first poll immediately and returns the most
+// recent job details when the context ends or polling fails.
+func (c *Client) WaitComputeJobCompleted(ctx context.Context, sessionId string, jobId string, interval time.Duration) (jobInfo ComputeJob, err error) {
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
+		return jobInfo, err
+	}
+	if err := requireNonEmpty("jobId", jobId); err != nil {
+		return jobInfo, err
+	}
+
+	ctx, span := tracer.Start(ctx, "WaitComputeJobCompleted")
+	defer span.End()
+
+	return waitForState(ctx, interval,
+		func(ctx context.Context) (ComputeJob, error) {
+			return c.GetComputeJobInfo(ctx, sessionId, jobId)
+		},
+		func(job ComputeJob) bool {
+			switch job.State {
+			case "completed", "failed", "canceled", "error":
+				return true
+			default:
+				return false
+			}
+		},
+	)
+}
+
 // CancelComputeJob requests cancellation of a SAS Viya Compute job.
 func (c *Client) CancelComputeJob(ctx context.Context, sessionId string, jobId string, ifMatch string) (state string, err error) {
 	if err := requireNonEmpty("sessionId", sessionId); err != nil {
