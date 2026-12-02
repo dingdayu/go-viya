@@ -112,10 +112,11 @@ func newAPIError(operation string, resp *resty.Response) *APIError {
 		RetryAfter: parseRetryAfter(resp.Header().Get("Retry-After")),
 	}
 	body := resp.Bytes()
-	if len(body) > maxErrorBodyBytes {
-		body = body[:maxErrorBodyBytes]
+	stored := body
+	if len(stored) > maxErrorBodyBytes {
+		stored = stored[:maxErrorBodyBytes]
 	}
-	apiErr.Body = append([]byte(nil), body...)
+	apiErr.Body = append([]byte(nil), stored...)
 	apiErr.populateFromBody(body)
 
 	return apiErr
