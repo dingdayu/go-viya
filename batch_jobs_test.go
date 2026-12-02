@@ -228,8 +228,12 @@ func TestWaitBatchJobCompletedReturnsMostRecentJobOnError(t *testing.T) {
 	if err == nil {
 		t.Fatal("WaitBatchJobCompleted() error = nil, want error")
 	}
-	if !strings.Contains(err.Error(), "status code: 503") {
-		t.Fatalf("error = %q, want status code 503", err.Error())
+	if !IsServerError(err) {
+		t.Fatalf("error = %q, want an HTTP 5xx API error", err.Error())
+	}
+	apiErr, ok := AsAPIError(err)
+	if !ok || apiErr.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("APIError = %+v, want status %d", apiErr, http.StatusServiceUnavailable)
 	}
 	if got, want := jobInfo.State, "running"; got != want {
 		t.Fatalf("jobInfo.State = %q, want most recent state %q", got, want)

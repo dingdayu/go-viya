@@ -2,11 +2,8 @@ package viya
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
+	"net/http"
 	"time"
-
-	"go.opentelemetry.io/otel/codes"
 )
 
 // BatchFileSet describes a SAS Viya Batch file set.
@@ -30,77 +27,44 @@ type BatchFileSetsResponse = ListResponse[BatchFileSet]
 
 // GetBatchFileSetsList returns the available SAS Viya Batch file sets.
 func (c *Client) GetBatchFileSetsList(ctx context.Context) (resp BatchFileSetsResponse, err error) {
-	ctx, span := tracer.Start(ctx, "GetBatchFileSets")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetHeader("Accept", AcceptCollection).
-		SetContext(ctx).
-		SetResult(&resp).
-		Get("/batch/fileSets")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get batch file sets, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetBatchFileSets", apiCall{
+		method: http.MethodGet,
+		path:   "/batch/fileSets",
+		accept: AcceptCollection,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetBatchFileSetsInfo returns metadata for a single SAS Viya Batch file set.
 func (c *Client) GetBatchFileSetsInfo(ctx context.Context, id string) (resp BatchFileSet, err error) {
-	if id == "" {
-		return resp, &ErrInvalidParameter{Parameter: "id", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetBatchFileSetsInfo")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptBatchFileSet).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/batch/fileSets/%s", id))
-	if err != nil {
+	if err := requireNonEmpty("id", id); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get batch file sets, status code: %d", r.StatusCode())
-	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetBatchFileSetsInfo", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/batch/fileSets/%s", id),
+		accept: AcceptBatchFileSet,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // CreateBatchFileSet creates a SAS Viya Batch file set for the supplied context ID.
 func (c *Client) CreateBatchFileSet(ctx context.Context, contextId string) (resp BatchFileSet, err error) {
-	if contextId == "" {
-		return resp, &ErrInvalidParameter{Parameter: "contextId", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "CreateBatchFileSet")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptBatchFileSet).
-		SetBody(map[string]any{
-			"contextId": contextId,
-		}).
-		SetContentType("application/json").
-		SetResult(&resp).
-		Post("/batch/fileSets")
-	if err != nil {
+	if err := requireNonEmpty("contextId", contextId); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to create batch file set, status code: %d", r.StatusCode())
-	}
 
-	return resp, nil
+	_, err = c.do(ctx, "CreateBatchFileSet", apiCall{
+		method: http.MethodPost,
+		path:   "/batch/fileSets",
+		accept: AcceptBatchFileSet,
+		body:   map[string]any{"contextId": contextId},
+		result: &resp,
+	})
+	return resp, err
 }
 
 // DeleteBatchFileSet deletes a SAS Viya Batch file set.
@@ -108,37 +72,14 @@ func (c *Client) CreateBatchFileSet(ctx context.Context, contextId string) (resp
 // SAS Viya can reject deletion with HTTP 409 when the file set is still referenced
 // by another resource, such as a job.
 func (c *Client) DeleteBatchFileSet(ctx context.Context, fileSetId string) (err error) {
-	if fileSetId == "" {
-		return &ErrInvalidParameter{Parameter: "fileSetId", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "DeleteBatchFileSet")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptErrorOnly).
-		Delete(fmt.Sprintf("/batch/fileSets/%s", fileSetId))
-	if err != nil {
+	if err := requireNonEmpty("fileSetId", fileSetId); err != nil {
 		return err
 	}
 
-	if !r.IsStatusSuccess() {
-		statusCode := r.StatusCode()
-		rawBody := r.String()
-
-		span.SetStatus(codes.Error, rawBody)
-
-		if statusCode == 409 {
-			var errorResp ErrorResponse
-			if json.Unmarshal([]byte(rawBody), &errorResp) == nil {
-				span.SetStatus(codes.Error, errorResp.Error())
-				return fmt.Errorf("failed to delete batch file set due to conflict: %s", errorResp.Error())
-			}
-		}
-
-		return fmt.Errorf("failed to delete batch file set, status code: %d, body: %s", statusCode, rawBody)
-	}
-
-	return nil
+	_, err = c.do(ctx, "DeleteBatchFileSet", apiCall{
+		method: http.MethodDelete,
+		path:   c.apiPath("/batch/fileSets/%s", fileSetId),
+		accept: AcceptErrorOnly,
+	})
+	return err
 }
