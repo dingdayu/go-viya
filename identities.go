@@ -115,19 +115,22 @@ func (c *Client) PatchIdentitiesLDAPUser(ctx context.Context, updates map[string
 		return errors.New("update link not found in configuration")
 	}
 
-	req := c.client.R().SetContext(ctx)
-	if link.Type != "" {
-		req = req.SetContentType(link.Type)
+	if !allowedLinkMethod(link.Method) {
+		return fmt.Errorf("%w: method %q", ErrUnsafeLink, link.Method)
 	}
-
-	response, err := req.SetBody(conf).Execute(link.Method, link.Href)
+	target, err := c.Resolve(link.Href)
 	if err != nil {
 		return err
 	}
-	if !response.IsStatusSuccess() {
-		return fmt.Errorf("failed to patch LDAP user, status code: %d", response.StatusCode())
-	}
-	return nil
+
+	_, err = c.do(ctx, "PatchIdentitiesLDAPUser", apiCall{
+		method:      strings.ToUpper(strings.TrimSpace(link.Method)),
+		path:        target.String(),
+		accept:      AcceptJSONError,
+		contentType: link.Type,
+		body:        conf,
+	})
+	return err
 }
 
 // UpdateIdentitiesLDAPObjectFilter updates the LDAP object filter to include only the specified usernames.

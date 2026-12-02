@@ -14,6 +14,11 @@ import (
 
 const maxErrorBodyBytes = 4096
 
+// ErrUnsafeLink is returned when a server-provided hypermedia link points
+// outside the configured Viya origin, contains user info, or uses a method the
+// client will not send with authentication.
+var ErrUnsafeLink = errors.New("viya: unsafe hypermedia link")
+
 // APIError describes a non-2xx response returned by a SAS Viya REST service.
 //
 // Errors from endpoint helpers are returned as *APIError. Use errors.As to
