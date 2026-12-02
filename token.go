@@ -110,7 +110,7 @@ func (p *ClientCredentialsTokenProvider) Token(ctx context.Context) (string, err
 	}
 	tok, err := oauthCfg.Token(ctx)
 	if err != nil {
-		span.RecordError(err)
+		span.RecordError(transportSpanError("ClientCredentialsTokenProvider.Token", err))
 		return "", fmt.Errorf("%w: %v", ErrViyaAuthFailed, err)
 	}
 	if tok == nil || tok.AccessToken == "" {
@@ -163,7 +163,7 @@ func (p *PasswordTokenProvider) Token(ctx context.Context) (string, error) {
 		tok, err = conf.TokenSource(ctx, p.token).Token()
 	}
 	if err != nil {
-		span.RecordError(err)
+		span.RecordError(transportSpanError("PasswordTokenProvider.Token", err))
 		return "", fmt.Errorf("%w: %v", ErrViyaAuthFailed, err)
 	}
 	if tok == nil || tok.AccessToken == "" {
@@ -213,7 +213,7 @@ func (p *AuthCodeTokenProvider) Token(ctx context.Context) (string, error) {
 		tok, err = conf.TokenSource(ctx, p.token).Token()
 	}
 	if err != nil {
-		span.RecordError(err)
+		span.RecordError(transportSpanError("AuthCodeTokenProvider.Token", err))
 		return "", fmt.Errorf("%w: %v", ErrViyaAuthFailed, err)
 	}
 	if tok == nil || tok.AccessToken == "" {

@@ -2,6 +2,7 @@ package viya
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -54,7 +55,7 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*resty.R
 
 	resp, err := req.Execute(in.method, in.path)
 	if err != nil {
-		span.RecordError(err)
+		span.RecordError(transportSpanError(operation, err))
 		span.SetStatus(codes.Error, operation)
 		return nil, fmt.Errorf("viya: %s: %w", operation, err)
 	}
@@ -73,6 +74,20 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*resty.R
 	}
 
 	return resp, nil
+}
+
+// transportSpanError returns a payload-free error for OpenTelemetry exception
+// events. Transport errors from net/http carry the full request URL, which can
+// contain tenant hostnames, paths, and query values.
+func transportSpanError(operation string, err error) error {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("viya: %s: canceled", operation)
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("viya: %s: deadline exceeded", operation)
+	default:
+		return fmt.Errorf("viya: %s: request failed", operation)
+	}
 }
 
 // apiPath formats a path and escapes each dynamic segment.
