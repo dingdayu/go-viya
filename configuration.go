@@ -1,6 +1,9 @@
 package viya
 
-import "context"
+import (
+	"context"
+	"net/http"
+)
 
 // Metadata contains metadata fields commonly returned by SAS Viya configuration resources.
 type Metadata struct {
@@ -22,13 +25,17 @@ type ConfigurationsResp = ListResponse[map[string]any]
 //
 // definitionName is passed to /configuration/configurations as the definitionName query parameter.
 // The response body is returned as a string because configuration shapes are dynamic.
+// A non-2xx response is returned as an *APIError.
 func (c *Client) GetConfiguration(ctx context.Context, definitionName string) (string, error) {
-	request := c.client.R().SetContext(ctx)
-
-	response, err := request.SetQueryParam("definitionName", definitionName).Get("/configuration/configurations")
+	resp, err := c.do(ctx, "GetConfiguration", apiCall{
+		method: http.MethodGet,
+		path:   "/configuration/configurations",
+		accept: AcceptCollection,
+		query:  map[string]string{"definitionName": definitionName},
+	})
 	if err != nil {
 		return "", err
 	}
 
-	return response.String(), nil
+	return resp.String(), nil
 }
