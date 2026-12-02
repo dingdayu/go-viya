@@ -1,0 +1,110 @@
+package viya
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	resty "resty.dev/v3"
+)
+
+const contentTypeJSON = "application/json"
+
+// apiCall describes one SAS Viya REST request.
+type apiCall struct {
+	method      string
+	path        string
+	accept      string
+	body        any
+	result      any
+	contentType string
+	ifMatch     string
+	query       map[string]string
+}
+
+// do executes an API call and applies the shared request behavior: media type
+// negotiation, status handling, structured errors, and OpenTelemetry spans.
+func (c *Client) do(ctx context.Context, operation string, in apiCall) (*resty.Response, error) {
+	ctx, span := tracer.Start(ctx, operation)
+	defer span.End()
+
+	req := c.client.R().SetContext(ctx)
+	if in.accept != "" {
+		req.SetHeader("Accept", in.accept)
+	}
+	if in.result != nil {
+		req.SetResult(in.result)
+	}
+	if in.body != nil {
+		contentType := in.contentType
+		if contentType == "" {
+			contentType = contentTypeJSON
+		}
+		req.SetContentType(contentType).SetBody(in.body)
+	}
+	if in.ifMatch != "" {
+		req.SetHeader("If-Match", in.ifMatch)
+	}
+	for key, value := range in.query {
+		req.SetQueryParam(key, value)
+	}
+
+	resp, err := req.Execute(in.method, in.path)
+	if err != nil {
+		span.RecordError(transportSpanError(operation, err))
+		span.SetStatus(codes.Error, operation)
+		return nil, fmt.Errorf("viya: %s: %w", operation, err)
+	}
+
+	span.SetAttributes(
+		attribute.String("http.request.method", in.method),
+		attribute.Int("http.response.status_code", resp.StatusCode()),
+		attribute.String("sas.operation", operation),
+	)
+
+	if !resp.IsStatusSuccess() {
+		apiErr := newAPIError(operation, resp)
+		span.RecordError(apiErr.spanError())
+		span.SetStatus(codes.Error, apiErr.Summary())
+		return resp, apiErr
+	}
+
+	return resp, nil
+}
+
+// transportSpanError returns a payload-free error for OpenTelemetry exception
+// events. Transport errors from net/http carry the full request URL, which can
+// contain tenant hostnames, paths, and query values.
+func transportSpanError(operation string, err error) error {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("viya: %s: canceled", operation)
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("viya: %s: deadline exceeded", operation)
+	default:
+		return fmt.Errorf("viya: %s: request failed", operation)
+	}
+}
+
+// apiPath formats a path and escapes each dynamic segment.
+func (c *Client) apiPath(format string, args ...any) string {
+	if len(args) == 0 {
+		return format
+	}
+	escaped := make([]any, len(args))
+	for i, arg := range args {
+		escaped[i] = url.PathEscape(fmt.Sprint(arg))
+	}
+	return fmt.Sprintf(format, escaped...)
+}
+
+func requireNonEmpty(parameter, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return &ErrInvalidParameter{Parameter: parameter, Reason: "must not be empty"}
+	}
+	return nil
+}

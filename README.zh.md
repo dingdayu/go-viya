@@ -233,6 +233,10 @@ API 面设计得较小，并围绕经过测试的 SAS Viya 工作流逐步扩展
 - 可观测性：
   - 对外发令牌请求和客户端操作的 OpenTelemetry 链路。
 
+## 升级与迁移
+
+版本策略、v0.9 → v0.10 → v1.0 的变更说明和代码迁移示例见 [docs/upgrade.md](docs/upgrade.md)。
+
 ## 开发
 
 ```bash

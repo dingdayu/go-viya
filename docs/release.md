@@ -127,6 +127,10 @@ as a project failure before an initial release.
 
 ## Version Policy
 
+User-facing migration notes for each release live in
+[`docs/upgrade.md`](upgrade.md). Update that guide in the same pull request as a
+breaking or behavior-changing API change.
+
 - Below `v1.0.0`, `feat` bumps the minor version and `fix` bumps the patch version.
 - From `v1.0.0` on, a breaking change bumps the major version.
 - A `v2.0.0` release requires the module path to become

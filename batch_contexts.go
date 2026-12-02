@@ -5,10 +5,8 @@ package viya
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"time"
-
-	"go.opentelemetry.io/otel/codes"
 )
 
 // SAS Viya Batch API reference:
@@ -46,43 +44,23 @@ type BatchContextsResponse = ListResponse[BatchContext]
 
 // GetBatchContexts returns the available SAS Viya Batch execution contexts.
 func (c *Client) GetBatchContexts(ctx context.Context) (resp BatchContextsResponse, err error) {
-	ctx, span := tracer.Start(ctx, "GetBatchContexts")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetHeader("Accept", AcceptCollection).
-		SetContext(ctx).
-		SetResult(&resp).
-		Get("/batch/contexts")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get batch contexts, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetBatchContexts", apiCall{
+		method: http.MethodGet,
+		path:   "/batch/contexts",
+		accept: AcceptCollection,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetBatchContextByName returns a SAS Viya Batch execution context by name.
 func (c *Client) GetBatchContextByName(ctx context.Context, name string) (resp BatchContext, err error) {
-	ctx, span := tracer.Start(ctx, "GetBatchContextByName")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetHeader("Accept", AcceptBatchContext).
-		SetContext(ctx).
-		SetQueryParam("name", name).
-		SetResult(&resp).
-		Get("/batch/contexts/@item")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get batch context by name, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetBatchContextByName", apiCall{
+		method: http.MethodGet,
+		path:   "/batch/contexts/@item",
+		accept: AcceptBatchContext,
+		query:  map[string]string{"name": name},
+		result: &resp,
+	})
+	return resp, err
 }

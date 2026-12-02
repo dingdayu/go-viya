@@ -18,6 +18,7 @@ This repository is intentionally narrow in scope: it is not a generated client f
 - SAS Logon docs: https://developer.sas.com/rest-apis/SASLogon
 - Examples: `examples/`
 - Example CLI workflow docs: `examples/viya-cli/llms.txt`
+- Upgrade and migration guide: `docs/upgrade.md`
 
 ## Core entry points
 
@@ -25,6 +26,7 @@ This repository is intentionally narrow in scope: it is not a generated client f
 - Default client helpers: `SetDefaultClient`, `GetDefaultClient`, `MustGetDefaultClient`
 - Authentication: `TokenProvider`, `NewClientCredentialsTokenProvider`, `NewPasswordTokenProvider`, `NewAuthCodeTokenProvider`, `WithOAuthClient`, `WithOAuthClientProvider`
 - Auth failure sentinel: `ErrViyaAuthFailed`
+- Error handling: `APIError`, `AsAPIError`, `IsNotFound`, `IsConflict`, `IsUnauthorized`, `IsForbidden`, `IsRateLimited`, `IsServerError`
 
 ## What the library covers
 

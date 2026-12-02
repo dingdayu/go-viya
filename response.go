@@ -66,12 +66,15 @@ type ListResponse[T any] struct {
 
 // ErrorResponse represents a structured SAS Viya error response.
 type ErrorResponse struct {
-	Version        int      `json:"version"`
-	Accept         string   `json:"accept,omitempty"`
-	HTTPStatusCode int      `json:"httpStatusCode,omitempty"`
-	Message        string   `json:"message,omitempty"`
-	Details        []string `json:"details,omitempty"`
-	ErrorInfo      *struct {
+	Version        int    `json:"version"`
+	Accept         string `json:"accept,omitempty"`
+	HTTPStatusCode int    `json:"httpStatusCode,omitempty"`
+	// ErrorCode is the top-level SAS error code. The SAS error media type
+	// defines it as a 64-bit integer.
+	ErrorCode *int64   `json:"errorCode,omitempty"`
+	Message   string   `json:"message,omitempty"`
+	Details   []string `json:"details,omitempty"`
+	ErrorInfo *struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error,omitempty"`

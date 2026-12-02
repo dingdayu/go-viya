@@ -2,11 +2,9 @@ package viya
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"strings"
 	"time"
-
-	"go.opentelemetry.io/otel/codes"
 )
 
 // BatchJob describes a SAS Viya Batch job and its execution state.
@@ -39,46 +37,28 @@ type BatchJobsResponse = ListResponse[BatchJob]
 
 // GetBatchJobsList returns SAS Viya Batch jobs visible to the caller.
 func (c *Client) GetBatchJobsList(ctx context.Context) (resp BatchJobsResponse, err error) {
-	ctx, span := tracer.Start(ctx, "GetBatchJobsList")
-	defer span.End()
-
-	r, err := c.client.R().SetHeader("Accept", AcceptCollection).
-		SetContext(ctx).
-		SetResult(&resp).
-		Get("/batch/jobs")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get batch jobs, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "GetBatchJobsList", apiCall{
+		method: http.MethodGet,
+		path:   "/batch/jobs",
+		accept: AcceptCollection,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetBatchJobInfo returns details for a SAS Viya Batch job.
 func (c *Client) GetBatchJobInfo(ctx context.Context, jobID string) (resp BatchJob, err error) {
-	if jobID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "jobID", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetBatchJobInfo")
-	defer span.End()
-
-	r, err := c.client.R().SetHeader("Accept", AcceptBatchJobState).
-		SetContext(ctx).
-		SetResult(&resp).
-		Get(fmt.Sprintf("/batch/jobs/%s", jobID))
-	if err != nil {
+	if err := requireNonEmpty("jobID", jobID); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get batch job info, status code: %d", r.StatusCode())
-	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetBatchJobInfo", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/batch/jobs/%s", jobID),
+		accept: AcceptBatchJobState,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // SubmitBatchJobRequest is the request body for creating a SAS Viya Batch job.
@@ -108,49 +88,28 @@ type LauncherOptions struct {
 // req.FileSetID should identify a file set that contains the SAS program named
 // by req.SASProgramName and any related input files.
 func (c *Client) CreateBatchJob(ctx context.Context, req SubmitBatchJobRequest) (resp BatchJob, err error) {
-	ctx, span := tracer.Start(ctx, "CreateBatchJob")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptBatchJob).
-		SetBody(req).
-		SetContentType("application/json").
-		SetResult(&resp).
-		Post("/batch/jobs")
-	if err != nil {
-		return resp, err
-	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to create batch job, status code: %d", r.StatusCode())
-	}
-
-	return resp, nil
+	_, err = c.do(ctx, "CreateBatchJob", apiCall{
+		method: http.MethodPost,
+		path:   "/batch/jobs",
+		accept: AcceptBatchJob,
+		body:   req,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // DeleteBatchJob deletes a SAS Viya Batch job.
 func (c *Client) DeleteBatchJob(ctx context.Context, jobID string) (err error) {
-	if jobID == "" {
-		return &ErrInvalidParameter{Parameter: "jobID", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "DeleteBatchJob")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptErrorOnly).
-		Delete(fmt.Sprintf("/batch/jobs/%s", jobID))
-	if err != nil {
+	if err := requireNonEmpty("jobID", jobID); err != nil {
 		return err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return fmt.Errorf("failed to delete batch job, status code: %d, body: %s", r.StatusCode(), r.String())
-	}
 
-	return nil
+	_, err = c.do(ctx, "DeleteBatchJob", apiCall{
+		method: http.MethodDelete,
+		path:   c.apiPath("/batch/jobs/%s", jobID),
+		accept: AcceptErrorOnly,
+	})
+	return err
 }
 
 // BatchJobInputRequest is the request body for sending STDIN to a running Batch job.
@@ -161,31 +120,20 @@ type BatchJobInputRequest struct {
 
 // SendBatchJobInput sends STDIN text lines to a running SAS Viya Batch job.
 func (c *Client) SendBatchJobInput(ctx context.Context, jobID string, input []string) (err error) {
-	if jobID == "" {
-		return &ErrInvalidParameter{Parameter: "jobID", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "SendBatchJobInput")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptErrorOnly).
-		SetContentType("application/json").
-		SetBody(BatchJobInputRequest{
-			Input:   input,
-			Version: 1,
-		}).
-		Post(fmt.Sprintf("/batch/jobs/%s/input", jobID))
-	if err != nil {
+	if err := requireNonEmpty("jobID", jobID); err != nil {
 		return err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return fmt.Errorf("failed to send batch job input, status code: %d", r.StatusCode())
-	}
 
-	return nil
+	_, err = c.do(ctx, "SendBatchJobInput", apiCall{
+		method: http.MethodPost,
+		path:   c.apiPath("/batch/jobs/%s/input", jobID),
+		accept: AcceptErrorOnly,
+		body: BatchJobInputRequest{
+			Input:   input,
+			Version: 1,
+		},
+	})
+	return err
 }
 
 // BatchJobOutput describes STDOUT and STDERR text retrieved from a running Batch job.
@@ -197,76 +145,50 @@ type BatchJobOutput struct {
 
 // GetBatchJobOutput retrieves STDOUT and STDERR text from a running SAS Viya Batch job.
 func (c *Client) GetBatchJobOutput(ctx context.Context, jobID string) (resp BatchJobOutput, err error) {
-	if jobID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "jobID", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "GetBatchJobOutput")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptJSONError).
-		SetResult(&resp).
-		Post(fmt.Sprintf("/batch/jobs/%s/output", jobID))
-	if err != nil {
+	if err := requireNonEmpty("jobID", jobID); err != nil {
 		return resp, err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return resp, fmt.Errorf("failed to get batch job output, status code: %d", r.StatusCode())
-	}
 
-	return resp, nil
+	_, err = c.do(ctx, "GetBatchJobOutput", apiCall{
+		method: http.MethodPost,
+		path:   c.apiPath("/batch/jobs/%s/output", jobID),
+		accept: AcceptJSONError,
+		result: &resp,
+	})
+	return resp, err
 }
 
 // GetBatchJobState returns the plain-text state for a SAS Viya Batch job.
 func (c *Client) GetBatchJobState(ctx context.Context, jobID string) (state string, err error) {
-	if jobID == "" {
-		return "", &ErrInvalidParameter{Parameter: "jobID", Reason: "must not be empty"}
+	if err := requireNonEmpty("jobID", jobID); err != nil {
+		return "", err
 	}
 
-	ctx, span := tracer.Start(ctx, "GetBatchJobState")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptTextError).
-		Get(fmt.Sprintf("/batch/jobs/%s/state", jobID))
+	resp, err := c.do(ctx, "GetBatchJobState", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/batch/jobs/%s/state", jobID),
+		accept: AcceptTextError,
+	})
 	if err != nil {
 		return "", err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return "", fmt.Errorf("failed to get batch job state, status code: %d", r.StatusCode())
-	}
 
-	return strings.TrimSpace(r.String()), nil
+	return strings.TrimSpace(resp.String()), nil
 }
 
 // CancelBatchJob requests cancellation of a SAS Viya Batch job.
 func (c *Client) CancelBatchJob(ctx context.Context, jobID string) (err error) {
-	if jobID == "" {
-		return &ErrInvalidParameter{Parameter: "jobID", Reason: "must not be empty"}
-	}
-
-	ctx, span := tracer.Start(ctx, "CancelBatchJob")
-	defer span.End()
-
-	r, err := c.client.R().
-		SetContext(ctx).
-		SetHeader("Accept", AcceptErrorOnly).
-		SetQueryParam("value", "canceled").
-		Put(fmt.Sprintf("/batch/jobs/%s/state", jobID))
-	if err != nil {
+	if err := requireNonEmpty("jobID", jobID); err != nil {
 		return err
 	}
-	if !r.IsStatusSuccess() {
-		span.SetStatus(codes.Error, r.String())
-		return fmt.Errorf("failed to cancel batch job, status code: %d", r.StatusCode())
-	}
 
-	return nil
+	_, err = c.do(ctx, "CancelBatchJob", apiCall{
+		method: http.MethodPut,
+		path:   c.apiPath("/batch/jobs/%s/state", jobID),
+		accept: AcceptErrorOnly,
+		query:  map[string]string{"value": "canceled"},
+	})
+	return err
 }
 
 // WaitBatchJobCompleted polls a SAS Viya Batch job until it reaches a terminal state.
