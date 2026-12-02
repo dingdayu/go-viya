@@ -111,6 +111,13 @@ func (c *Client) apiPath(format string, args ...any) string {
 	return fmt.Sprintf(format, escaped...)
 }
 
+func firstListOptions(opts []ListOptions) ListOptions {
+	if len(opts) == 0 {
+		return ListOptions{}
+	}
+	return opts[0]
+}
+
 func listQuery(opts ListOptions) map[string]string {
 	query := make(map[string]string, 2)
 	if opts.Start > 0 {

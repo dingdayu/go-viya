@@ -26,7 +26,7 @@ type BatchFile struct {
 type BatchFileResponse = ListResponse[BatchFile]
 
 // GetBatchFile returns files in a SAS Viya Batch file set.
-func (c *Client) GetBatchFile(ctx context.Context, fileSetId string) (resp BatchFileResponse, err error) {
+func (c *Client) GetBatchFile(ctx context.Context, fileSetId string, opts ...ListOptions) (resp BatchFileResponse, err error) {
 	if err := requireNonEmpty("fileSetId", fileSetId); err != nil {
 		return resp, err
 	}
@@ -35,6 +35,7 @@ func (c *Client) GetBatchFile(ctx context.Context, fileSetId string) (resp Batch
 		method: http.MethodGet,
 		path:   c.apiPath("/batch/fileSets/%s/files", fileSetId),
 		accept: AcceptCollection,
+		query:  listQuery(firstListOptions(opts)),
 		result: &resp,
 	})
 	return resp, err

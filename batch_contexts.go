@@ -43,11 +43,12 @@ type BatchContext struct {
 type BatchContextsResponse = ListResponse[BatchContext]
 
 // GetBatchContexts returns the available SAS Viya Batch execution contexts.
-func (c *Client) GetBatchContexts(ctx context.Context) (resp BatchContextsResponse, err error) {
+func (c *Client) GetBatchContexts(ctx context.Context, opts ...ListOptions) (resp BatchContextsResponse, err error) {
 	_, err = c.do(ctx, "GetBatchContexts", apiCall{
 		method: http.MethodGet,
 		path:   "/batch/contexts",
 		accept: AcceptCollection,
+		query:  listQuery(firstListOptions(opts)),
 		result: &resp,
 	})
 	return resp, err

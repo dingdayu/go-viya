@@ -31,11 +31,12 @@ type BatchServer struct {
 type BatchServersResponse = ListResponse[BatchServer]
 
 // GetBatchServersList returns reusable SAS Viya Batch servers visible to the caller.
-func (c *Client) GetBatchServersList(ctx context.Context) (resp BatchServersResponse, err error) {
+func (c *Client) GetBatchServersList(ctx context.Context, opts ...ListOptions) (resp BatchServersResponse, err error) {
 	_, err = c.do(ctx, "GetBatchServersList", apiCall{
 		method: http.MethodGet,
 		path:   "/batch/servers",
 		accept: AcceptCollection,
+		query:  listQuery(firstListOptions(opts)),
 		result: &resp,
 	})
 	return resp, err

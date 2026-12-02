@@ -31,11 +31,12 @@ type ComputeContext struct {
 type ComputeContextsResponse = ListResponse[ComputeContext]
 
 // GetComputeContexts returns available SAS Viya Compute context definitions.
-func (c *Client) GetComputeContexts(ctx context.Context) (resp ComputeContextsResponse, err error) {
+func (c *Client) GetComputeContexts(ctx context.Context, opts ...ListOptions) (resp ComputeContextsResponse, err error) {
 	_, err = c.do(ctx, "GetComputeContexts", apiCall{
 		method:  http.MethodGet,
 		path:    "/compute/contexts",
 		accept:  AcceptCollection,
+		query:   listQuery(firstListOptions(opts)),
 		headers: map[string]string{"Accept-Item": "application/vnd.sas.compute.context+json"},
 		result:  &resp,
 	})

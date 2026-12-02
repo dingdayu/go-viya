@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestCreateComputeJobSendsCode(t *testing.T) {
@@ -163,5 +165,38 @@ func TestGetComputeJobStateReturnsStatusError(t *testing.T) {
 	}
 	if !IsNotFound(err) {
 		t.Fatalf("error = %q, want HTTP 404 API error", err)
+	}
+}
+
+func TestWaitComputeJobCompletedPollsImmediately(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"job-1","state":"completed"}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	start := time.Now()
+	job, err := client.WaitComputeJobCompleted(t.Context(), "session-1", "job-1", time.Hour)
+	if err != nil {
+		t.Fatalf("WaitComputeJobCompleted() error = %v", err)
+	}
+	if job.State != "completed" {
+		t.Fatalf("state = %q, want completed", job.State)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("elapsed = %v, want an immediate first poll", elapsed)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("requests = %d, want 1", got)
 	}
 }

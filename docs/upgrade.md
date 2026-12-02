@@ -130,15 +130,34 @@ once.
 Long-lived services should call `Client.Close` when the client is retired so
 idle connections are released.
 
-### Planned for v0.9
+### Pagination and waiters (available)
 
-The following items are part of the v0.9 milestone and will be announced in the
-release notes:
+Collection helpers accept optional `ListOptions` without breaking existing
+calls:
 
-- Pagination: `ListOptions` on every collection helper and a `ListAll` iterator.
-- Hypermedia safety: cross-origin `href` values are rejected before an
-  authenticated request is sent.
-- Waiters: immediate first poll and a shared poll helper.
+```go
+jobs, err := client.GetBatchJobsList(ctx, viya.ListOptions{Limit: 100, Start: 0})
+```
+
+`ListAll` follows paging until the collection is exhausted:
+
+```go
+for job, err := range viya.ListAll[viya.BatchJob](ctx, client, "/batch/jobs", viya.ListOptions{Limit: 100}) {
+    if err != nil {
+        return err
+    }
+    // use job
+}
+```
+
+`WaitBatchJobCompleted` and `WaitComputeJobCompleted` poll immediately, then at
+the requested interval, and return the most recent state on timeout or error.
+
+### Hypermedia safety (available)
+
+Server-provided links are resolved against the configured origin. Cross-origin
+URLs, scheme mismatches, and URLs with user info are rejected with
+`ErrUnsafeLink` before an authenticated request is sent.
 
 ## v0.9 → v0.10
 
