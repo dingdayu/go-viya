@@ -17,6 +17,7 @@ import (
 //	}
 func ListAll[T any](ctx context.Context, c *Client, path string, opts ListOptions) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
+		paging := opts
 		for {
 			if err := ctx.Err(); err != nil {
 				var zero T
@@ -29,7 +30,7 @@ func ListAll[T any](ctx context.Context, c *Client, path string, opts ListOption
 				method: http.MethodGet,
 				path:   path,
 				accept: AcceptCollection,
-				query:  listQuery(opts),
+				query:  listQuery(paging),
 				result: &page,
 			})
 			if err != nil {
@@ -47,7 +48,7 @@ func ListAll[T any](ctx context.Context, c *Client, path string, opts ListOption
 			if len(page.Items) == 0 {
 				return
 			}
-			next := opts.Start + len(page.Items)
+			next := paging.Start + len(page.Items)
 			if page.Count > 0 && next >= page.Count {
 				return
 			}
@@ -57,7 +58,7 @@ func ListAll[T any](ctx context.Context, c *Client, path string, opts ListOption
 			// collection when count reports more items.
 			pageSize := page.Limit
 			if pageSize <= 0 {
-				pageSize = opts.Limit
+				pageSize = paging.Limit
 			}
 			if pageSize <= 0 {
 				pageSize = len(page.Items)
@@ -65,8 +66,8 @@ func ListAll[T any](ctx context.Context, c *Client, path string, opts ListOption
 			if len(page.Items) < pageSize {
 				return
 			}
-			opts.Start = next
-			opts.Limit = pageSize
+			paging.Start = next
+			paging.Limit = pageSize
 		}
 	}
 }

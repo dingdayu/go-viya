@@ -144,3 +144,42 @@ func TestListAllUsesServerEffectiveLimit(t *testing.T) {
 		t.Fatalf("requests = %d, want 2", got)
 	}
 }
+
+func TestListAllIsReusable(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("start") == "" {
+			_, _ = w.Write([]byte(`{"count":3,"limit":2,"items":[{"id":"job-1"},{"id":"job-2"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"count":3,"limit":2,"items":[{"id":"job-3"}]}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	seq := ListAll[BatchJob](t.Context(), client, "/batch/jobs", ListOptions{Limit: 2})
+	for pass := 1; pass <= 2; pass++ {
+		var count int
+		var iterErr error
+		for _, err := range seq {
+			if err != nil {
+				iterErr = err
+				break
+			}
+			count++
+		}
+		if iterErr != nil {
+			t.Fatalf("pass %d error = %v", pass, iterErr)
+		}
+		if count != 3 {
+			t.Fatalf("pass %d items = %d, want 3", pass, count)
+		}
+	}
+}
