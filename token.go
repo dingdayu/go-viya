@@ -6,13 +6,19 @@ import (
 	"fmt"
 	"net/url"
 	"sync"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
+	"golang.org/x/sync/singleflight"
 )
 
-const defaultClientID = "go-viya"
+const (
+	defaultClientID     = "go-viya"
+	tokenRefreshTimeout = 30 * time.Second
+)
 
 // ErrViyaAuthFailed is returned when SAS Viya authentication cannot produce a bearer token.
 var ErrViyaAuthFailed = errors.New("viya authentication failed")
@@ -81,8 +87,9 @@ type ClientCredentialsTokenProvider struct {
 	clientID     string
 	clientSecret string
 
-	mu    sync.Mutex
-	token *oauth2.Token
+	mu      sync.Mutex
+	token   *oauth2.Token
+	refresh singleflight.Group
 }
 
 func (p *ClientCredentialsTokenProvider) tokenURL() string {
@@ -94,31 +101,103 @@ func (p *ClientCredentialsTokenProvider) Token(ctx context.Context) (string, err
 	ctx, span := tracer.Start(ctx, "ClientCredentialsTokenProvider.Token")
 	defer span.End()
 
+	tok, cached, err := p.obtainToken(ctx, func(ctx context.Context, _ *oauth2.Token) (*oauth2.Token, error) {
+		oauthCfg := &clientcredentials.Config{
+			ClientID:     p.clientID,
+			ClientSecret: p.clientSecret,
+			TokenURL:     p.tokenURL(),
+			AuthStyle:    oauth2.AuthStyleAutoDetect,
+		}
+		return oauthCfg.Token(ctx)
+	})
+	return p.tokenResult(span, "ClientCredentialsTokenProvider.Token", tok, cached, err)
+}
+
+// obtainToken returns the cached token, or refreshes it once across concurrent
+// callers. fetch must not be called while holding p.mu.
+func (p *ClientCredentialsTokenProvider) obtainToken(
+	ctx context.Context,
+	fetch func(context.Context, *oauth2.Token) (*oauth2.Token, error),
+) (*oauth2.Token, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+
 	p.mu.Lock()
-	defer p.mu.Unlock()
-
 	if p.token.Valid() {
+		tok := p.token
+		p.mu.Unlock()
+		return tok, true, nil
+	}
+	p.mu.Unlock()
+
+	result := p.refresh.DoChan("token", func() (any, error) {
+		// Detach the shared refresh from the initiating caller so one canceled
+		// request does not fail every waiter. The refresh still has its own
+		// bound and preserves context values for tracing.
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenRefreshTimeout)
+		defer cancel()
+
+		p.mu.Lock()
+		current := p.token
+		if current.Valid() {
+			p.mu.Unlock()
+			return current, nil
+		}
+		p.mu.Unlock()
+
+		tok, err := fetch(refreshCtx, current)
+		if err != nil {
+			return nil, err
+		}
+		if tok == nil || tok.AccessToken == "" {
+			return nil, ErrViyaAuthFailed
+		}
+
+		p.mu.Lock()
+		p.token = tok
+		p.mu.Unlock()
+		return tok, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	case res := <-result:
+		if res.Err != nil {
+			return nil, false, res.Err
+		}
+		tok, ok := res.Val.(*oauth2.Token)
+		if !ok || tok == nil {
+			return nil, false, ErrViyaAuthFailed
+		}
+		return tok, false, nil
+	}
+}
+
+func (p *ClientCredentialsTokenProvider) tokenResult(
+	span trace.Span,
+	operation string,
+	tok *oauth2.Token,
+	cached bool,
+	err error,
+) (string, error) {
+	if cached {
 		span.SetAttributes(attribute.Bool("token.cached", true))
-		return p.token.AccessToken, nil
 	}
-
-	oauthCfg := &clientcredentials.Config{
-		ClientID:     p.clientID,
-		ClientSecret: p.clientSecret,
-		TokenURL:     p.tokenURL(),
-		AuthStyle:    oauth2.AuthStyleAutoDetect,
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		span.RecordError(transportSpanError(operation, err))
+		return "", err
 	}
-	tok, err := oauthCfg.Token(ctx)
 	if err != nil {
-		span.RecordError(transportSpanError("ClientCredentialsTokenProvider.Token", err))
-		return "", fmt.Errorf("%w: %v", ErrViyaAuthFailed, err)
-	}
-	if tok == nil || tok.AccessToken == "" {
-		span.RecordError(ErrViyaAuthFailed)
-		return "", ErrViyaAuthFailed
+		if errors.Is(err, ErrViyaAuthFailed) {
+			span.RecordError(ErrViyaAuthFailed)
+			return "", ErrViyaAuthFailed
+		}
+		span.RecordError(transportSpanError(operation, err))
+		return "", fmt.Errorf("%w: %w", ErrViyaAuthFailed, err)
 	}
 
-	p.token = tok
 	return tok.AccessToken, nil
 }
 
@@ -136,43 +215,21 @@ func (p *PasswordTokenProvider) Token(ctx context.Context) (string, error) {
 	ctx, span := tracer.Start(ctx, "PasswordTokenProvider.Token")
 	defer span.End()
 
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if p.token.Valid() {
-		span.SetAttributes(attribute.Bool("token.cached", true))
-		return p.token.AccessToken, nil
-	}
-
-	conf := &oauth2.Config{
-		ClientID:     p.clientID,
-		ClientSecret: p.clientSecret,
-		Endpoint: oauth2.Endpoint{
-			TokenURL:  p.tokenURL(),
-			AuthStyle: oauth2.AuthStyleInParams,
-		},
-	}
-
-	var (
-		tok *oauth2.Token
-		err error
-	)
-	if p.token == nil {
-		tok, err = conf.PasswordCredentialsToken(ctx, p.username, p.password)
-	} else {
-		tok, err = conf.TokenSource(ctx, p.token).Token()
-	}
-	if err != nil {
-		span.RecordError(transportSpanError("PasswordTokenProvider.Token", err))
-		return "", fmt.Errorf("%w: %v", ErrViyaAuthFailed, err)
-	}
-	if tok == nil || tok.AccessToken == "" {
-		span.RecordError(ErrViyaAuthFailed)
-		return "", ErrViyaAuthFailed
-	}
-
-	p.token = tok
-	return tok.AccessToken, nil
+	tok, cached, err := p.obtainToken(ctx, func(ctx context.Context, current *oauth2.Token) (*oauth2.Token, error) {
+		conf := &oauth2.Config{
+			ClientID:     p.clientID,
+			ClientSecret: p.clientSecret,
+			Endpoint: oauth2.Endpoint{
+				TokenURL:  p.tokenURL(),
+				AuthStyle: oauth2.AuthStyleInParams,
+			},
+		}
+		if current == nil {
+			return conf.PasswordCredentialsToken(ctx, p.username, p.password)
+		}
+		return conf.TokenSource(ctx, current).Token()
+	})
+	return p.tokenResult(span, "PasswordTokenProvider.Token", tok, cached, err)
 }
 
 // AuthCodeTokenProvider provides bearer tokens using the OAuth2 authorization code flow.
@@ -186,43 +243,21 @@ func (p *AuthCodeTokenProvider) Token(ctx context.Context) (string, error) {
 	ctx, span := tracer.Start(ctx, "AuthCodeTokenProvider.Token")
 	defer span.End()
 
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if p.token.Valid() {
-		span.SetAttributes(attribute.Bool("token.cached", true))
-		return p.token.AccessToken, nil
-	}
-
-	conf := &oauth2.Config{
-		ClientID:     p.clientID,
-		ClientSecret: p.clientSecret,
-		Endpoint: oauth2.Endpoint{
-			TokenURL:  p.tokenURL(),
-			AuthStyle: oauth2.AuthStyleInParams,
-		},
-	}
-
-	var (
-		tok *oauth2.Token
-		err error
-	)
-	if p.token == nil {
-		tok, err = conf.Exchange(ctx, p.code)
-	} else {
-		tok, err = conf.TokenSource(ctx, p.token).Token()
-	}
-	if err != nil {
-		span.RecordError(transportSpanError("AuthCodeTokenProvider.Token", err))
-		return "", fmt.Errorf("%w: %v", ErrViyaAuthFailed, err)
-	}
-	if tok == nil || tok.AccessToken == "" {
-		span.RecordError(ErrViyaAuthFailed)
-		return "", ErrViyaAuthFailed
-	}
-
-	p.token = tok
-	return tok.AccessToken, nil
+	tok, cached, err := p.obtainToken(ctx, func(ctx context.Context, current *oauth2.Token) (*oauth2.Token, error) {
+		conf := &oauth2.Config{
+			ClientID:     p.clientID,
+			ClientSecret: p.clientSecret,
+			Endpoint: oauth2.Endpoint{
+				TokenURL:  p.tokenURL(),
+				AuthStyle: oauth2.AuthStyleInParams,
+			},
+		}
+		if current == nil {
+			return conf.Exchange(ctx, p.code)
+		}
+		return conf.TokenSource(ctx, current).Token()
+	})
+	return p.tokenResult(span, "AuthCodeTokenProvider.Token", tok, cached, err)
 }
 
 func newCredentialBase(options tokenProviderOptions, requireSecret bool) (*ClientCredentialsTokenProvider, error) {
@@ -294,11 +329,6 @@ func NewAuthCodeTokenProvider(code string, baseURL *url.URL, opts ...TokenProvid
 		if opt != nil {
 			opt(&options)
 		}
-	}
-
-	// Placeholder allows auth-code flow to proceed without required secret validation
-	if options.clientSecret == "" {
-		options.clientSecret = "placeholder-for-auth-code"
 	}
 
 	base, err := newCredentialBase(options, false)

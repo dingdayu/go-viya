@@ -85,8 +85,14 @@ Notes:
 - `APIError.Error()` deliberately does not include `APIError.Body`. The body is
   available for diagnostics but may contain deployment data; do not log it by
   default.
-- A response that is not a SAS error payload falls back to the plain-text body,
-  then to `http.StatusText`.
+- A response that is not a SAS error payload is described by `http.StatusText`;
+  the raw payload is available in `APIError.Body` but is never written to a
+  span or included in `Error()`.
+- OAuth failures preserve the underlying cause. `errors.Is(err,
+  ErrViyaAuthFailed)` still matches, and `errors.As` can now retrieve the
+  original `*oauth2.RetrieveError`.
+- The authorization-code flow no longer sends a placeholder client secret, so
+  public clients can exchange a code without one.
 
 ### `GetConfiguration` failures (available)
 
