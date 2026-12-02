@@ -134,8 +134,13 @@ func (e *APIError) populateFromBody(body []byte) {
 	if len(body) > 0 && json.Unmarshal(body, &sasErr) == nil {
 		e.Message = strings.TrimSpace(sasErr.Message)
 		e.Details = sasErr.Details
+		if sasErr.ErrorCode != nil {
+			e.Code = strconv.FormatInt(*sasErr.ErrorCode, 10)
+		}
 		if sasErr.ErrorInfo != nil {
-			e.Code = strings.TrimSpace(sasErr.ErrorInfo.Code)
+			if e.Code == "" {
+				e.Code = strings.TrimSpace(sasErr.ErrorInfo.Code)
+			}
 			if e.Message == "" {
 				e.Message = strings.TrimSpace(sasErr.ErrorInfo.Message)
 			}

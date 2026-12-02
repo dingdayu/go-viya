@@ -83,6 +83,35 @@ func TestAPIErrorFromSASErrorPayload(t *testing.T) {
 	}
 }
 
+func TestAPIErrorParsesTopLevelSASErrorCode(t *testing.T) {
+	t.Parallel()
+
+	client := newErrorTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", AcceptSASError)
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"errorCode":4001,"httpStatusCode":404,"message":"Not found"}`))
+	})
+
+	_, err := client.GetBatchJobInfo(t.Context(), "job-1")
+	if err == nil {
+		t.Fatal("GetBatchJobInfo() error = nil, want API error")
+	}
+
+	apiErr, ok := AsAPIError(err)
+	if !ok {
+		t.Fatalf("error = %T, want *APIError", err)
+	}
+	if apiErr.Code != "4001" {
+		t.Errorf("Code = %q, want %q", apiErr.Code, "4001")
+	}
+	if apiErr.Message != "Not found" {
+		t.Errorf("Message = %q, want %q", apiErr.Message, "Not found")
+	}
+	if !IsNotFound(err) {
+		t.Errorf("IsNotFound() = false, err = %v", err)
+	}
+}
+
 func TestAPIErrorUnauthorizedMatchesAuthFailure(t *testing.T) {
 	t.Parallel()
 
