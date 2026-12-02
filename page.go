@@ -52,9 +52,12 @@ func ListAll[T any](ctx context.Context, c *Client, path string, opts ListOption
 				return
 			}
 
-			pageSize := opts.Limit
+			// The server may cap the requested limit. Use its effective page
+			// size so a short page is not mistaken for the end of the
+			// collection when count reports more items.
+			pageSize := page.Limit
 			if pageSize <= 0 {
-				pageSize = page.Limit
+				pageSize = opts.Limit
 			}
 			if pageSize <= 0 {
 				pageSize = len(page.Items)
@@ -63,9 +66,7 @@ func ListAll[T any](ctx context.Context, c *Client, path string, opts ListOption
 				return
 			}
 			opts.Start = next
-			if opts.Limit <= 0 {
-				opts.Limit = pageSize
-			}
+			opts.Limit = pageSize
 		}
 	}
 }

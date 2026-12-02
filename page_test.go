@@ -1,10 +1,13 @@
 package viya
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -83,5 +86,61 @@ func TestListAllStopsOnError(t *testing.T) {
 	}
 	if !IsServerError(iterErr) {
 		t.Fatalf("ListAll() error = %v, want an HTTP 5xx error", iterErr)
+	}
+}
+
+func TestListAllUsesServerEffectiveLimit(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		start := r.URL.Query().Get("start")
+		w.Header().Set("Content-Type", "application/json")
+		if start == "" {
+			if got, want := r.URL.Query().Get("limit"), "100"; got != want {
+				t.Errorf("first limit = %q, want %q", got, want)
+			}
+			items := make([]string, 0, 50)
+			for i := range 50 {
+				items = append(items, fmt.Sprintf(`{"id":"job-%d"}`, i))
+			}
+			_, _ = w.Write([]byte(`{"count":60,"limit":50,"items":[` + strings.Join(items, ",") + `]}`))
+			return
+		}
+		if got, want := r.URL.Query().Get("limit"), "50"; got != want {
+			t.Errorf("second limit = %q, want the server effective limit %q", got, want)
+		}
+		items := make([]string, 0, 10)
+		for i := 50; i < 60; i++ {
+			items = append(items, fmt.Sprintf(`{"id":"job-%d"}`, i))
+		}
+		_, _ = w.Write([]byte(`{"count":60,"limit":50,"items":[` + strings.Join(items, ",") + `]}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	var count int
+	var iterErr error
+	for _, err := range ListAll[BatchJob](t.Context(), client, "/batch/jobs", ListOptions{Limit: 100}) {
+		if err != nil {
+			iterErr = err
+			break
+		}
+		count++
+	}
+	if iterErr != nil {
+		t.Fatalf("ListAll() error = %v", iterErr)
+	}
+	if count != 60 {
+		t.Fatalf("items = %d, want 60", count)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("requests = %d, want 2", got)
 	}
 }
