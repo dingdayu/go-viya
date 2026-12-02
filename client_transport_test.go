@@ -3,6 +3,7 @@ package viya
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -38,6 +39,38 @@ func TestTimeoutDefaultsAndOverrides(t *testing.T) {
 				t.Fatalf("Timeout() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestWithTimeoutAppliesWhenContextHasDeadline(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(100 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u), WithTimeout(10*time.Millisecond))
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	start := time.Now()
+	_, err = client.GetBatchContexts(ctx)
+	if err == nil {
+		t.Fatal("GetBatchContexts() error = nil, want timeout")
+	}
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		t.Fatalf("error = %v, want a net.Error timeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 80*time.Millisecond {
+		t.Fatalf("request took %v, want the configured timeout to win over the context deadline", elapsed)
 	}
 }
 

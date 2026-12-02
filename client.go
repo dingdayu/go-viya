@@ -100,6 +100,7 @@ func WithBaseURL(u *url.URL) Option {
 // "https://example.viya.sas.com". Authentication can be supplied with WithTokenProvider.
 type Client struct {
 	baseURL string
+	timeout time.Duration
 
 	client        *resty.Client
 	tokenProvider TokenProvider
@@ -133,6 +134,9 @@ func NewClient(ctx context.Context, opts ...Option) *Client {
 	client := resty.New().
 		SetBaseURL(cfg.baseURL.String()).
 		SetTimeout(cfg.timeout)
+	// Resty skips its context timeout when the caller already set a deadline.
+	// http.Client.Timeout is an additional bound, so the shorter deadline wins.
+	client.Client().Timeout = cfg.timeout
 	if cfg.rt != nil {
 		client.SetTransport(cfg.rt)
 	}
@@ -144,6 +148,7 @@ func NewClient(ctx context.Context, opts ...Option) *Client {
 
 	result := &Client{
 		baseURL:       cfg.baseURL.String(),
+		timeout:       cfg.timeout,
 		client:        client,
 		tokenProvider: cfg.tokenProvider,
 	}
@@ -175,6 +180,11 @@ func NewClient(ctx context.Context, opts ...Option) *Client {
 func (c *Client) Close() error {
 	if c == nil || c.client == nil {
 		return nil
+	}
+	// Resty v3 Close releases its own resources but does not close idle
+	// connections. Do both so retired clients release their sockets.
+	if httpClient := c.client.Client(); httpClient != nil {
+		httpClient.CloseIdleConnections()
 	}
 	return c.client.Close()
 }
