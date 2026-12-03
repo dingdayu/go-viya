@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 )
 
@@ -18,7 +17,7 @@ func TestGetConfigurationReturnsBody(t *testing.T) {
 			t.Fatalf("definitionName = %q, want %q", got, want)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"version":1,"items":[{"name":"test"}]}`))
+		_, _ = w.Write([]byte(`{"version":1,"count":1,"items":[{"name":"test"}]}`))
 	}))
 	defer server.Close()
 
@@ -28,12 +27,15 @@ func TestGetConfigurationReturnsBody(t *testing.T) {
 	}
 	client := NewClient(t.Context(), WithBaseURL(u))
 
-	body, err := client.GetConfiguration(t.Context(), "test.definition")
+	config, err := client.GetConfiguration(t.Context(), "test.definition")
 	if err != nil {
 		t.Fatalf("GetConfiguration() error = %v", err)
 	}
-	if !strings.Contains(body, "test.definition") && !strings.Contains(body, "test") {
-		t.Fatalf("body = %q, want test definition content", body)
+	if got, want := config.Count, 1; got != want {
+		t.Fatalf("Count = %d, want %d", got, want)
+	}
+	if len(config.Items) != 1 || config.Items[0]["name"] != "test" {
+		t.Fatalf("Items = %#v, want one item named test", config.Items)
 	}
 }
 
@@ -49,12 +51,9 @@ func TestGetConfigurationInvalidDefinition(t *testing.T) {
 	}
 	client := NewClient(t.Context(), WithBaseURL(u))
 
-	body, err := client.GetConfiguration(t.Context(), "missing")
+	_, err = client.GetConfiguration(t.Context(), "missing")
 	if err == nil {
 		t.Fatal("GetConfiguration() error = nil, want an API error")
-	}
-	if body != "" {
-		t.Fatalf("GetConfiguration() body = %q, want empty body on failure", body)
 	}
 
 	var apiErr *APIError
