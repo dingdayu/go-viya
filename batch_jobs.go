@@ -207,7 +207,7 @@ func (c *Client) WaitBatchJobCompleted(ctx context.Context, jobID string, interv
 		return jobInfo, err
 	}
 
-	ctx, span := tracer.Start(ctx, "WaitBatchJobCompleted")
+	ctx, span := c.tracer.Start(ctx, "WaitBatchJobCompleted")
 	defer span.End()
 
 	return waitForState(ctx, interval,

@@ -168,7 +168,7 @@ func (c *Client) WaitComputeJobCompleted(ctx context.Context, sessionId string, 
 		return jobInfo, err
 	}
 
-	ctx, span := tracer.Start(ctx, "WaitComputeJobCompleted")
+	ctx, span := c.tracer.Start(ctx, "WaitComputeJobCompleted")
 	defer span.End()
 
 	return waitForState(ctx, interval,
