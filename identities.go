@@ -2,7 +2,6 @@ package viya
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -61,14 +60,9 @@ func (c *Client) GetIdentitiesUsers(ctx context.Context, opts ...ListOptions) (i
 // The configuration service returns dynamic payloads, so the configuration is
 // represented as map[string]any.
 func (c *Client) GetIdentitiesLDAPUser(ctx context.Context) (map[string]any, error) {
-	resp, err := c.GetConfiguration(ctx, "sas.identities.providers.ldap.user")
+	config, err := c.GetConfiguration(ctx, "sas.identities.providers.ldap.user")
 	if err != nil {
 		return nil, err
-	}
-
-	var config ConfigurationsResp
-	if err := json.Unmarshal([]byte(resp), &config); err != nil {
-		return nil, fmt.Errorf("unmarshal configuration response: %w", err)
 	}
 	if len(config.Items) == 0 || config.Items[0] == nil {
 		return nil, errors.New("configuration response has no items")

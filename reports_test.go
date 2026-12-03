@@ -82,12 +82,12 @@ func TestGetReportEscapesIDAndReturnsDefinition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetReport() error = %v", err)
 	}
-	if got, want := reportDef["name"], "My Report"; got != want {
+	if got, want := reportDef.Metadata["name"], "My Report"; got != want {
 		t.Fatalf("name = %q, want %q", got, want)
 	}
-	definition, ok := reportDef["definition"].(map[string]any)
-	if !ok {
-		t.Fatalf("definition = %#v, want map[string]any", reportDef["definition"])
+	definition := reportDef.Definition
+	if definition == nil {
+		t.Fatalf("definition = %#v, want map[string]any", reportDef.Definition)
 	}
 	if got, want := definition["layout"], "single"; got != want {
 		t.Fatalf("definition.layout = %q, want %q", got, want)

@@ -28,12 +28,12 @@ func main() {
 
 	client := viya.NewClient(ctx, viya.WithBaseURL(u), viya.WithTokenProvider(tokens))
 
-	body, err := client.GetConfiguration(ctx, definitionName)
+	config, err := client.GetConfiguration(ctx, definitionName)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	log.Print(body)
+	log.Printf("configurations: %d", config.Count)
 }
 
 func mustEnv(name string) string {

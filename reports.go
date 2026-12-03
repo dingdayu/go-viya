@@ -24,7 +24,10 @@ type Report struct {
 type ReportsResponse = ListResponse[Report]
 
 // ReportDefinitionResponse contains report metadata and its definition payload.
-type ReportDefinitionResponse map[string]any
+type ReportDefinitionResponse struct {
+	Metadata   map[string]any
+	Definition map[string]any
+}
 
 // ReportImageOptions configures Visual Analytics report image rendering.
 type ReportImageOptions struct {
@@ -88,11 +91,12 @@ func (c *Client) GetReport(ctx context.Context, reportID string) (resp ReportDef
 		return resp, err
 	}
 
+	var metadata map[string]any
 	if _, err := c.do(ctx, "GetReport", apiCall{
 		method: http.MethodGet,
 		path:   c.apiPath("/reports/reports/%s", reportID),
 		accept: AcceptJSONError,
-		result: &resp,
+		result: &metadata,
 	}); err != nil {
 		return resp, err
 	}
@@ -106,12 +110,11 @@ func (c *Client) GetReport(ctx context.Context, reportID string) (resp ReportDef
 	}); err != nil {
 		return resp, err
 	}
-	if resp == nil {
+	if metadata == nil {
 		return resp, fmt.Errorf("failed to decode report metadata: empty response")
 	}
-	resp["definition"] = definition
 
-	return resp, nil
+	return ReportDefinitionResponse{Metadata: metadata, Definition: definition}, nil
 }
 
 // GetReportImage creates a Visual Analytics report image rendering job.
