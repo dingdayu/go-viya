@@ -39,6 +39,9 @@ func TestGetIdentitiesUsersReturnsUsers(t *testing.T) {
 	if got, want := users.Items[0].Name, "Alice"; got != want {
 		t.Fatalf("Name = %q, want %q", got, want)
 	}
+	if got, want := users.Items[0].ProviderID, "ldap"; got != want {
+		t.Fatalf("ProviderID = %q, want %q", got, want)
+	}
 }
 
 func TestGetIdentitiesUsersReturnsStatusError(t *testing.T) {

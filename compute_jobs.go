@@ -9,18 +9,18 @@ import (
 
 // ComputeJob describes a SAS Viya Compute job submitted to a session.
 type ComputeJob struct {
-	ID                string                   `json:"id"`
-	SessionID         string                   `json:"sessionId"`
-	Name              string                   `json:"name"`
-	Description       string                   `json:"description"`
-	State             string                   `json:"state"`
-	JobConditionCode  int                      `json:"jobConditionCode"`
-	CreationTime      time.Time                `json:"creationTimeStamp"`
-	CompletedTime     time.Time                `json:"completedTimeStamp"`
-	LogStatistics     *ComputeOutputStatistics `json:"logStatistics,omitempty"`
-	ListingStatistics *ComputeOutputStatistics `json:"listingStatistics,omitempty"`
-	Version           int                      `json:"version"`
-	Links             []Link                   `json:"links"`
+	ID                 string                   `json:"id"`
+	SessionID          string                   `json:"sessionId"`
+	Name               string                   `json:"name"`
+	Description        string                   `json:"description"`
+	State              string                   `json:"state"`
+	JobConditionCode   int                      `json:"jobConditionCode"`
+	CreationTimeStamp  time.Time                `json:"creationTimeStamp"`
+	CompletedTimeStamp time.Time                `json:"completedTimeStamp"`
+	LogStatistics      *ComputeOutputStatistics `json:"logStatistics,omitempty"`
+	ListingStatistics  *ComputeOutputStatistics `json:"listingStatistics,omitempty"`
+	Version            int                      `json:"version"`
+	Links              []Link                   `json:"links"`
 }
 
 // ComputeJobsResponse is a collection of SAS Viya Compute jobs.

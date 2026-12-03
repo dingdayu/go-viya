@@ -131,7 +131,7 @@ func listQuery(opts ListOptions) map[string]string {
 
 func requireNonEmpty(parameter, value string) error {
 	if strings.TrimSpace(value) == "" {
-		return &ErrInvalidParameter{Parameter: parameter, Reason: "must not be empty"}
+		return &InvalidParameterError{Parameter: parameter, Reason: "must not be empty"}
 	}
 	return nil
 }

@@ -22,11 +22,11 @@ type BatchFile struct {
 	Version           int       `json:"version"`
 }
 
-// BatchFileResponse is a collection of SAS Viya Batch files.
-type BatchFileResponse = ListResponse[BatchFile]
+// BatchFilesResponse is a collection of SAS Viya Batch files.
+type BatchFilesResponse = ListResponse[BatchFile]
 
-// GetBatchFile returns files in a SAS Viya Batch file set.
-func (c *Client) GetBatchFile(ctx context.Context, fileSetId string, opts ...ListOptions) (resp BatchFileResponse, err error) {
+// GetBatchFiles returns files in a SAS Viya Batch file set.
+func (c *Client) GetBatchFiles(ctx context.Context, fileSetId string, opts ...ListOptions) (resp BatchFilesResponse, err error) {
 	if err := requireNonEmpty("fileSetId", fileSetId); err != nil {
 		return resp, err
 	}

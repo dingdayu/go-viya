@@ -23,15 +23,20 @@ const (
 // ErrViyaAuthFailed is returned when SAS Viya authentication cannot produce a bearer token.
 var ErrViyaAuthFailed = errors.New("viya authentication failed")
 
-// ErrInvalidParameter is returned when required parameters are missing or invalid.
-type ErrInvalidParameter struct {
+// InvalidParameterError is returned when required parameters are missing or invalid.
+type InvalidParameterError struct {
 	Parameter string
 	Reason    string
 }
 
-func (e *ErrInvalidParameter) Error() string {
+func (e *InvalidParameterError) Error() string {
 	return fmt.Sprintf("invalid parameter %s: %s", e.Parameter, e.Reason)
 }
+
+// ErrInvalidParameter is kept as a deprecated alias for InvalidParameterError.
+//
+// Deprecated: use InvalidParameterError.
+type ErrInvalidParameter = InvalidParameterError
 
 // TokenProvider supplies bearer tokens for authenticated SAS Viya requests.
 //
@@ -266,13 +271,13 @@ func newCredentialBase(options tokenProviderOptions, requireSecret bool) (*Clien
 	clientSecret := options.clientSecret
 
 	if baseURL == nil {
-		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "must not be nil"}
+		return nil, &InvalidParameterError{Parameter: "baseURL", Reason: "must not be nil"}
 	}
 	if clientID == "" {
 		clientID = defaultClientID
 	}
 	if requireSecret && clientSecret == "" {
-		return nil, &ErrInvalidParameter{Parameter: "clientSecret", Reason: "must not be empty for client credentials flow"}
+		return nil, &InvalidParameterError{Parameter: "clientSecret", Reason: "must not be empty for client credentials flow"}
 	}
 
 	return &ClientCredentialsTokenProvider{
@@ -285,10 +290,10 @@ func newCredentialBase(options tokenProviderOptions, requireSecret bool) (*Clien
 // NewPasswordTokenProvider creates a token provider that authenticates with username and password.
 func NewPasswordTokenProvider(username, password string, baseURL *url.URL, opts ...TokenProviderOption) (TokenProvider, error) {
 	if username == "" {
-		return nil, &ErrInvalidParameter{Parameter: "username", Reason: "must not be empty"}
+		return nil, &InvalidParameterError{Parameter: "username", Reason: "must not be empty"}
 	}
 	if password == "" {
-		return nil, &ErrInvalidParameter{Parameter: "password", Reason: "must not be empty"}
+		return nil, &InvalidParameterError{Parameter: "password", Reason: "must not be empty"}
 	}
 
 	options := tokenProviderOptions{
@@ -315,10 +320,10 @@ func NewPasswordTokenProvider(username, password string, baseURL *url.URL, opts 
 // NewAuthCodeTokenProvider creates a token provider that exchanges an OAuth2 authorization code.
 func NewAuthCodeTokenProvider(code string, baseURL *url.URL, opts ...TokenProviderOption) (TokenProvider, error) {
 	if code == "" {
-		return nil, &ErrInvalidParameter{Parameter: "code", Reason: "must not be empty"}
+		return nil, &InvalidParameterError{Parameter: "code", Reason: "must not be empty"}
 	}
 	if baseURL == nil {
-		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "must not be nil"}
+		return nil, &InvalidParameterError{Parameter: "baseURL", Reason: "must not be nil"}
 	}
 
 	options := tokenProviderOptions{

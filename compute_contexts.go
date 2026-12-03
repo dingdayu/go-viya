@@ -14,17 +14,17 @@ type ComputeContext struct {
 	LaunchType  string `json:"launchType"`
 	QueueName   string `json:"queueName"`
 
-	LaunchContext map[string]any            `json:"launchContext,omitempty"`
-	Attributes    map[string]any            `json:"attributes,omitempty"`
-	MediaTypeMap  map[string]string         `json:"mediaTypeMap,omitempty"`
-	Resources     []ComputeExternalResource `json:"resources,omitempty"`
-	Environment   *ComputeEnvironment       `json:"environment,omitempty"`
-	CreatedBy     string                    `json:"createdBy"`
-	CreationTime  time.Time                 `json:"creationTimeStamp"`
-	ModifiedBy    string                    `json:"modifiedBy"`
-	ModifiedTime  time.Time                 `json:"modifiedTimeStamp"`
-	Version       int                       `json:"version"`
-	Links         []Link                    `json:"links"`
+	LaunchContext     map[string]any            `json:"launchContext,omitempty"`
+	Attributes        map[string]any            `json:"attributes,omitempty"`
+	MediaTypeMap      map[string]string         `json:"mediaTypeMap,omitempty"`
+	Resources         []ComputeExternalResource `json:"resources,omitempty"`
+	Environment       *ComputeEnvironment       `json:"environment,omitempty"`
+	CreatedBy         string                    `json:"createdBy"`
+	CreationTimeStamp time.Time                 `json:"creationTimeStamp"`
+	ModifiedBy        string                    `json:"modifiedBy"`
+	ModifiedTimeStamp time.Time                 `json:"modifiedTimeStamp"`
+	Version           int                       `json:"version"`
+	Links             []Link                    `json:"links"`
 }
 
 // ComputeContextsResponse is a collection of SAS Viya Compute contexts.
