@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
 	resty "resty.dev/v3"
 )
 
@@ -51,6 +52,7 @@ type clientOptions struct {
 	retryCount        int
 	headers           map[string]string
 	userAgent         string
+	tracerProvider    trace.TracerProvider
 }
 
 // WithRoundTripper configures the HTTP transport used by the underlying Resty client.
@@ -140,6 +142,15 @@ func WithUserAgent(userAgent string) Option {
 	}
 }
 
+// WithTracerProvider sets the OpenTelemetry tracer provider used by client
+// operation spans. The package-level provider is used when this option is not
+// set.
+func WithTracerProvider(provider trace.TracerProvider) Option {
+	return func(o *clientOptions) {
+		o.tracerProvider = provider
+	}
+}
+
 // Client is a small SAS Viya REST API client.
 //
 // New clients should be constructed with New and a SAS Viya base URL, for
@@ -151,6 +162,7 @@ type Client struct {
 
 	client        *resty.Client
 	tokenProvider TokenProvider
+	tracer        trace.Tracer
 }
 
 // New creates a SAS Viya REST client from the supplied options.
@@ -204,11 +216,16 @@ func New(opts ...Option) (*Client, error) {
 			AddRetryConditions(retryableStatus)
 	}
 
+	operationTracer := tracer
+	if cfg.tracerProvider != nil {
+		operationTracer = cfg.tracerProvider.Tracer("github.com/dingdayu/go-viya")
+	}
 	result := &Client{
 		baseURL:       baseURL.String(),
 		timeout:       cfg.timeout,
 		client:        client,
 		tokenProvider: cfg.tokenProvider,
+		tracer:        operationTracer,
 	}
 
 	switch {

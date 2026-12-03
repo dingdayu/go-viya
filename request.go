@@ -57,7 +57,7 @@ type apiCall struct {
 // do executes an API call and applies the shared request behavior: media type
 // negotiation, status handling, structured errors, and OpenTelemetry spans.
 func (c *Client) do(ctx context.Context, operation string, in apiCall) (*resty.Response, error) {
-	ctx, span := tracer.Start(ctx, operation)
+	ctx, span := c.tracer.Start(ctx, operation)
 	defer span.End()
 
 	req := c.client.R().SetContext(ctx)
