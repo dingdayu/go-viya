@@ -2,9 +2,12 @@ package viya
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -177,4 +180,48 @@ func TestNewRequestMiddleware(t *testing.T) {
 	if _, err := client.GetBatchContexts(t.Context()); err != nil {
 		t.Fatalf("GetBatchContexts() error = %v", err)
 	}
+}
+
+type testContextKey string
+
+type contextRoundTripper struct{}
+
+func (contextRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if got := req.Context().Value(testContextKey("middleware")); got != "value" {
+		return nil, fmt.Errorf("middleware context value = %v, want value", got)
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"items":[]}`)),
+	}, nil
+}
+
+func TestRequestMiddlewareContextIsPreserved(t *testing.T) {
+	t.Parallel()
+
+	client, err := New(
+		WithBaseURL(&url.URL{Scheme: "https", Host: "viya.example.com"}),
+		WithRoundTripper(contextRoundTripper{}),
+		WithRequestMiddleware(func(req *http.Request) error {
+			*req = *req.WithContext(context.WithValue(req.Context(), testContextKey("middleware"), "value"))
+			return nil
+		}),
+	)
+	require.NoError(t, err)
+
+	if _, err := client.GetBatchContexts(t.Context()); err != nil {
+		t.Fatalf("GetBatchContexts() error = %v", err)
+	}
+}
+
+func TestNewPreservesEscapedBasePath(t *testing.T) {
+	t.Parallel()
+
+	u, err := url.Parse("https://viya.example.com/tenant%2Fname/")
+	require.NoError(t, err)
+
+	client, err := New(WithBaseURL(u))
+	require.NoError(t, err)
+	assert.Equal(t, "https://viya.example.com/tenant%2Fname", client.baseURL)
 }

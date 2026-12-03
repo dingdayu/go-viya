@@ -220,7 +220,13 @@ func New(opts ...Option) (*Client, error) {
 				if r.RawRequest == nil {
 					return fmt.Errorf("viya: request middleware requires a built HTTP request")
 				}
-				return middleware(r.RawRequest)
+				if err := middleware(r.RawRequest); err != nil {
+					return err
+				}
+				// Resty derives the transport context from Request.Context().
+				// Propagate context values or deadlines added by middleware.
+				r.SetContext(r.RawRequest.Context())
+				return nil
 			},
 		)
 	case cfg.tokenProvider != nil:
@@ -293,7 +299,7 @@ func normalizeBaseURL(u *url.URL) (*url.URL, error) {
 	normalized := *u
 	normalized.Scheme = scheme
 	normalized.Path = strings.TrimRight(normalized.Path, "/")
-	normalized.RawPath = ""
+	normalized.RawPath = strings.TrimRight(normalized.RawPath, "/")
 	return &normalized, nil
 }
 
