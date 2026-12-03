@@ -155,7 +155,8 @@ if err != nil {
 
 ```bash
 # 从仓库根目录安装
-go install ./examples/viya-cli
+cd examples/viya-cli
+go install .
 
 # 内联运行 SAS 代码
 viya-cli run --code "data _null_; put 'hello from viya-cli'; run;"

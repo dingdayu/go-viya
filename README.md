@@ -168,7 +168,8 @@ CI/CD pipelines, and interactive use.
 
 ```bash
 # Install from repository root
-go install ./examples/viya-cli
+cd examples/viya-cli
+go install .
 
 # Run SAS code inline
 viya-cli run --code "data _null_; put 'hello from viya-cli'; run;"

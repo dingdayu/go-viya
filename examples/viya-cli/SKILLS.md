@@ -12,10 +12,11 @@ server for this workflow.
 
 ## Setup
 
-Install from the repository root when needed:
+Install from the CLI module directory when needed:
 
 ```bash
-go install ./examples/viya-cli
+cd examples/viya-cli
+go install .
 ```
 
 Configuration can come from flags, environment variables, or

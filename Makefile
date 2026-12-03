@@ -1,4 +1,4 @@
-.PHONY: fmt vet test race tidy check release-check
+.PHONY: fmt vet test test-cli race tidy tidy-cli check release-check
 
 fmt:
 	gofmt -w .
@@ -9,13 +9,19 @@ vet:
 test:
 	go test -race -cover ./...
 
+test-cli:
+	cd examples/viya-cli && go test -race ./...
+
 race:
 	go test -race ./...
 
 tidy:
 	go mod tidy
 
-check: fmt tidy vet test
+tidy-cli:
+	cd examples/viya-cli && go mod tidy
+
+check: fmt tidy tidy-cli vet test test-cli
 
 release-check:
 	go run golang.org/x/exp/cmd/gorelease@latest -base=latest

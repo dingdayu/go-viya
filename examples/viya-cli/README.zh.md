@@ -23,13 +23,14 @@
 从仓库根目录：
 
 ```bash
-go install ./examples/viya-cli
+cd examples/viya-cli
+go install .
 ```
 
-或者不安装直接运行：
+或者在同一目录中不安装直接运行：
 
 ```bash
-go run ./examples/viya-cli run --code "data _null_; put 'hello from viya-cli'; run;"
+go run . run --code "data _null_; put 'hello from viya-cli'; run;"
 ```
 
 ## 配置
