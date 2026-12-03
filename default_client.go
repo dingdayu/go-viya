@@ -19,6 +19,9 @@ var (
 // Prefer passing *Client explicitly in new code. The default client exists for
 // applications that want package-level wiring around a single SAS Viya deployment.
 // Passing nil clears the default client.
+//
+// Deprecated: pass a *Client explicitly instead. Global state complicates
+// testing and multi-tenant deployments.
 func SetDefaultClient(client *Client) {
 	defaultClientMu.Lock()
 	defer defaultClientMu.Unlock()
@@ -29,6 +32,8 @@ func SetDefaultClient(client *Client) {
 //
 // It returns ErrDefaultClientNotSet when SetDefaultClient has not been called
 // or when the default client has been cleared.
+//
+// Deprecated: pass a *Client explicitly instead.
 func GetDefaultClient() (*Client, error) {
 	defaultClientMu.RLock()
 	defer defaultClientMu.RUnlock()
@@ -42,6 +47,8 @@ func GetDefaultClient() (*Client, error) {
 //
 // It panics with ErrDefaultClientNotSet when SetDefaultClient has not been
 // called or when the default client has been cleared.
+//
+// Deprecated: pass a *Client explicitly instead.
 func MustGetDefaultClient() *Client {
 	client, err := GetDefaultClient()
 	if err != nil {

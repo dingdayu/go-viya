@@ -206,8 +206,9 @@ no change.
 - `If-Match` becomes a request option; responses expose `ETag`.
 - Streaming downloads are added: `DownloadFileTo` and `OpenFile`.
 - `examples/viya-cli` moves to its own Go module; install it from that module.
-- The `go` directive is lowered to the real minimum (1.24) and a CI matrix is
-  added.
+- The `go` directive remains 1.26 because the current OpenTelemetry, OAuth2,
+  and sync dependencies require it. CI tests the supported 1.26 and 1.27
+  toolchains.
 - The process-wide default client is deprecated.
 
 ## v0.10 → v1.0
