@@ -49,6 +49,29 @@ This project follows [Semantic Versioning](https://semver.org/).
 * add tests for UploadFile, GetComputeJobsList, GetIdentitiesUsers, GetConfiguration
 * add t.Helper() to test helpers
 
+## [0.10.0](https://github.com/dingdayu/go-viya/compare/v0.9.0...v0.10.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* add If-Match options, ETags, and streaming downloads ([#58](https://github.com/dingdayu/go-viya/issues/58))
+* return typed configuration and report responses ([#57](https://github.com/dingdayu/go-viya/issues/57))
+* clean up public type names ([#56](https://github.com/dingdayu/go-viya/issues/56))
+* add error-returning constructor and transport options ([#54](https://github.com/dingdayu/go-viya/issues/54))
+
+### Features
+
+* add error-returning constructor and transport options ([#54](https://github.com/dingdayu/go-viya/issues/54)) ([5d52d0d](https://github.com/dingdayu/go-viya/commit/5d52d0df3da996a3f31004b9a719ddf6e86f6786))
+* add If-Match options, ETags, and streaming downloads ([#58](https://github.com/dingdayu/go-viya/issues/58)) ([4370ded](https://github.com/dingdayu/go-viya/commit/4370dedf14fcd4b9f722b6e4bb4802bf7989d2e0))
+* allow a custom tracer provider ([#61](https://github.com/dingdayu/go-viya/issues/61)) ([c59da70](https://github.com/dingdayu/go-viya/commit/c59da7049efa2383ee741895c69ac515f0a7452e))
+* clean up public type names ([#56](https://github.com/dingdayu/go-viya/issues/56)) ([1064a32](https://github.com/dingdayu/go-viya/commit/1064a325fd406e6bf25efc79b1eaeb92036d98cd))
+* return typed configuration and report responses ([#57](https://github.com/dingdayu/go-viya/issues/57)) ([7eb0d27](https://github.com/dingdayu/go-viya/commit/7eb0d2785cb20eb37e7dd43a740ac4dab9433ca1))
+
+
+### Miscellaneous Chores
+
+* document package and test Go 1.26/1.27 ([#59](https://github.com/dingdayu/go-viya/issues/59)) ([d8227e0](https://github.com/dingdayu/go-viya/commit/d8227e06f900769a8183786d2c52f497f4e82797))
+
 ## [0.9.0](https://github.com/dingdayu/go-viya/compare/v0.8.1...v0.9.0) (2026-12-02)
 
 
