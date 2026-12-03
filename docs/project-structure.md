@@ -18,12 +18,16 @@ and tests.
 The client grows around tested SAS Viya workflows rather than generated service
 coverage.
 
-- `client.go`, `response.go`: shared Resty client behavior and response helpers.
-- `provider.go`, `token.go`: token providers and authentication behavior.
-- `otel.go`: OpenTelemetry instrumentation.
+- `doc.go`: package overview, construction, errors, concurrency, and scope.
+- `client.go`, `request.go`, `errors.go`, `response.go`: construction, the
+  shared request executor, typed errors, and response types.
+- `default_client.go`, `token.go`: optional process-wide wiring and token
+  providers.
+- `telemetry.go`: OpenTelemetry instrumentation.
 - `identities.go`, `configuration.go`: identity and configuration APIs.
-- `batch_*.go`, `compute_*.go`, `cas_*.go`, `files.go`, `job_execution.go`:
-  focused service helpers.
+- `batch_*.go`, `compute_*.go`, `cas_*.go`, `files.go`, `job_execution.go`,
+  `reports.go`, `model_management.go`: focused service helpers.
+- `page.go`, `wait.go`: pagination and waiter helpers.
 - `examples/`: runnable examples and agent-facing CLI workflows.
 
 ## Documentation and Agent Guidance
