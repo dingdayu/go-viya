@@ -59,7 +59,10 @@ func main() {
 		log.Fatal(err)
 	}
 
-	client := viya.NewClient(ctx, viya.WithBaseURL(baseURL), viya.WithTokenProvider(tokens))
+	client, err := viya.New(viya.WithBaseURL(baseURL), viya.WithTokenProvider(tokens))
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	users, err := client.GetIdentitiesUsers(ctx)
 	if err != nil {
@@ -127,7 +130,10 @@ baseURLOpt, err := viya.ParseURL(baseURL)
 if err != nil {
 	panic(err)
 }
-client := viya.NewClient(ctx, baseURLOpt, viya.WithTokenProvider(provider))
+client, err := viya.New(baseURLOpt, viya.WithTokenProvider(provider))
+if err != nil {
+	panic(err)
+}
 ```
 
 参见 `examples/` 获取完整的自定义提供者和工作流示例。

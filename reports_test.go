@@ -98,7 +98,7 @@ func TestGetReportEscapesIDAndReturnsDefinition(t *testing.T) {
 }
 
 func TestGetReportRejectsEmptyReportID(t *testing.T) {
-	client := NewClient(t.Context(), WithBaseURL(&url.URL{}), WithTokenProvider(staticTokenProvider("token")))
+	client := NewClient(t.Context(), WithBaseURL(&url.URL{Scheme: "https", Host: "viya.example.com"}), WithTokenProvider(staticTokenProvider("token")))
 
 	_, err := client.GetReport(t.Context(), "")
 	if err == nil {
@@ -261,7 +261,7 @@ func TestGetReportImagePreservesNoLimitRenderLimit(t *testing.T) {
 }
 
 func TestGetReportImageRejectsEmptyReportID(t *testing.T) {
-	client := NewClient(t.Context(), WithBaseURL(&url.URL{}), WithTokenProvider(staticTokenProvider("token")))
+	client := NewClient(t.Context(), WithBaseURL(&url.URL{Scheme: "https", Host: "viya.example.com"}), WithTokenProvider(staticTokenProvider("token")))
 
 	_, err := client.GetReportImage(t.Context(), "", ReportImageOptions{})
 	if err == nil {

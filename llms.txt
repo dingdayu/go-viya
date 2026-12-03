@@ -22,7 +22,8 @@ This repository is intentionally narrow in scope: it is not a generated client f
 
 ## Core entry points
 
-- Client construction: `NewClient`, `ParseURL`, `WithBaseURL`, `WithTokenProvider`, `WithAuthMiddleware`, `WithRoundTripper`, `WithTimeout`, `WithRetry`, `Close`
+- Client construction: `New`, `ParseURL`, `WithBaseURL`, `WithTokenProvider`, `WithRequestMiddleware`, `WithRoundTripper`, `WithTLSConfig`, `WithHeaders`, `WithUserAgent`, `WithTimeout`, `WithRetry`, `Close`
+- Deprecated: `NewClient` (panics on invalid options; use `New`)
 - Default client helpers: `SetDefaultClient`, `GetDefaultClient`, `MustGetDefaultClient`
 - Authentication: `TokenProvider`, `NewClientCredentialsTokenProvider`, `NewPasswordTokenProvider`, `NewAuthCodeTokenProvider`, `WithOAuthClient`, `WithOAuthClientProvider`
 - Auth failure sentinel: `ErrViyaAuthFailed`

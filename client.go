@@ -2,9 +2,11 @@ package viya
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	resty "resty.dev/v3"
@@ -16,33 +18,54 @@ const (
 	retryMaxDelay  = 2 * time.Second
 )
 
-// ParseURL creates a Client option from the given SAS Viya base URL.
-// The base URL should be the root of a SAS Viya deployment, without a trailing service path.
+// ParseURL validates a SAS Viya base URL and returns a Client option for it.
+//
+// The base URL should be the root of a SAS Viya deployment, without a trailing
+// service path.
 func ParseURL(baseURL string) (Option, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, err
 	}
-	return WithBaseURL(u), nil
+	normalized, err := normalizeBaseURL(u)
+	if err != nil {
+		return nil, err
+	}
+	return WithBaseURL(normalized), nil
 }
 
 // Option configures a Client.
 type Option func(*clientOptions)
 
+// RequestMiddleware can inspect or modify an outgoing HTTP request before it is
+// sent. It runs after the request is built and before the transport is called.
+type RequestMiddleware func(*http.Request) error
+
 type clientOptions struct {
-	baseURL        *url.URL
-	rt             http.RoundTripper
-	tokenProvider  TokenProvider
-	authMiddleware resty.RequestMiddleware
-	timeout        time.Duration
-	retryCount     int
+	baseURL           *url.URL
+	rt                http.RoundTripper
+	tlsConfig         *tls.Config
+	tokenProvider     TokenProvider
+	requestMiddleware RequestMiddleware
+	timeout           time.Duration
+	retryCount        int
+	headers           map[string]string
+	userAgent         string
 }
 
 // WithRoundTripper configures the HTTP transport used by the underlying Resty client.
 // It is primarily useful for tests, tracing, proxies, or custom TLS settings.
+// When combined with WithTLSConfig, the custom round tripper takes precedence.
 func WithRoundTripper(rt http.RoundTripper) Option {
 	return func(o *clientOptions) {
 		o.rt = rt
+	}
+}
+
+// WithTLSConfig configures the TLS settings used by the default HTTP transport.
+func WithTLSConfig(cfg *tls.Config) Option {
+	return func(o *clientOptions) {
+		o.tlsConfig = cfg
 	}
 }
 
@@ -74,17 +97,17 @@ func WithRetry(count int) Option {
 	}
 }
 
-// WithAuthMiddleware injects a custom authentication middleware for outgoing requests.
-// If set, this middleware is used instead of the default token-provider middleware.
-// The middleware should set the Authorization header or other auth details on the request.
-func WithAuthMiddleware(mw resty.RequestMiddleware) Option {
+// WithRequestMiddleware injects a custom middleware for outgoing requests.
+// It is mutually exclusive with WithTokenProvider; New returns an error if both
+// are set.
+func WithRequestMiddleware(mw RequestMiddleware) Option {
 	return func(o *clientOptions) {
-		o.authMiddleware = mw
+		o.requestMiddleware = mw
 	}
 }
 
 // WithTokenProvider configures the client to use the given TokenProvider for authentication.
-// It is mutually exclusive with WithAuthMiddleware; if both are set, WithAuthMiddleware takes precedence.
+// It is mutually exclusive with WithRequestMiddleware.
 func WithTokenProvider(tp TokenProvider) Option {
 	return func(o *clientOptions) {
 		o.tokenProvider = tp
@@ -98,10 +121,30 @@ func WithBaseURL(u *url.URL) Option {
 	}
 }
 
+// WithHeaders adds default headers to every request. Per-request headers set by
+// the library, such as Accept, take precedence.
+func WithHeaders(headers map[string]string) Option {
+	copied := make(map[string]string, len(headers))
+	for key, value := range headers {
+		copied[key] = value
+	}
+	return func(o *clientOptions) {
+		o.headers = copied
+	}
+}
+
+// WithUserAgent sets the User-Agent header for API requests.
+func WithUserAgent(userAgent string) Option {
+	return func(o *clientOptions) {
+		o.userAgent = userAgent
+	}
+}
+
 // Client is a small SAS Viya REST API client.
 //
-// New clients should be constructed with NewClient and a SAS Viya base URL, for example
-// "https://example.viya.sas.com". Authentication can be supplied with WithTokenProvider.
+// New clients should be constructed with New and a SAS Viya base URL, for
+// example "https://example.viya.sas.com". Authentication can be supplied with
+// WithTokenProvider.
 type Client struct {
 	baseURL string
 	timeout time.Duration
@@ -110,22 +153,12 @@ type Client struct {
 	tokenProvider TokenProvider
 }
 
-// NewClient creates a SAS Viya REST client bound to baseURL.
+// New creates a SAS Viya REST client from the supplied options.
 //
-// The baseURL should be the root of a SAS Viya deployment, without a trailing service path.
-// See the SAS Viya REST API usage notes:
-// https://developer.sas.com/docs/rest-apis/getting-started/authentication
-//
-// The ctx parameter is reserved for future context-aware initialization.
-// Callers may pass context.Background() if no specific context is needed.
-func NewClient(ctx context.Context, opts ...Option) *Client {
-	cfg := &clientOptions{
-		baseURL:        nil,
-		rt:             nil,
-		tokenProvider:  nil,
-		authMiddleware: nil,
-		timeout:        defaultTimeout,
-	}
+// WithBaseURL is required. The base URL must be an absolute http or https URL
+// without a query or fragment; a trailing slash is removed.
+func New(opts ...Option) (*Client, error) {
+	cfg := &clientOptions{timeout: defaultTimeout}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(cfg)
@@ -133,16 +166,36 @@ func NewClient(ctx context.Context, opts ...Option) *Client {
 	}
 
 	if cfg.baseURL == nil {
-		panic("viya: WithBaseURL option is required")
+		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "WithBaseURL is required"}
 	}
+	baseURL, err := normalizeBaseURL(cfg.baseURL)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.requestMiddleware != nil && cfg.tokenProvider != nil {
+		return nil, &ErrInvalidParameter{
+			Parameter: "WithRequestMiddleware",
+			Reason:    "cannot be combined with WithTokenProvider",
+		}
+	}
+
 	client := resty.New().
-		SetBaseURL(cfg.baseURL.String()).
+		SetBaseURL(baseURL.String()).
 		SetTimeout(cfg.timeout)
 	// Resty skips its context timeout when the caller already set a deadline.
 	// http.Client.Timeout is an additional bound, so the shorter deadline wins.
 	client.Client().Timeout = cfg.timeout
+	if cfg.tlsConfig != nil {
+		client.SetTLSClientConfig(cfg.tlsConfig)
+	}
 	if cfg.rt != nil {
 		client.SetTransport(cfg.rt)
+	}
+	if len(cfg.headers) > 0 {
+		client.SetHeaders(cfg.headers)
+	}
+	if cfg.userAgent != "" {
+		client.SetHeader("User-Agent", cfg.userAgent)
 	}
 	if cfg.retryCount > 0 {
 		client.SetRetryCount(cfg.retryCount).
@@ -152,30 +205,61 @@ func NewClient(ctx context.Context, opts ...Option) *Client {
 	}
 
 	result := &Client{
-		baseURL:       cfg.baseURL.String(),
+		baseURL:       baseURL.String(),
 		timeout:       cfg.timeout,
 		client:        client,
 		tokenProvider: cfg.tokenProvider,
 	}
 
-	if cfg.authMiddleware != nil {
-		client.AddRequestMiddleware(cfg.authMiddleware)
-	} else if cfg.tokenProvider != nil {
+	switch {
+	case cfg.requestMiddleware != nil:
+		middleware := cfg.requestMiddleware
+		client.SetRequestMiddlewares(
+			resty.MiddlewareRequestCreate,
+			func(_ *resty.Client, r *resty.Request) error {
+				if r.RawRequest == nil {
+					return fmt.Errorf("viya: request middleware requires a built HTTP request")
+				}
+				if err := middleware(r.RawRequest); err != nil {
+					return err
+				}
+				// Resty derives the transport context from Request.Context().
+				// Propagate context values or deadlines added by middleware.
+				r.SetContext(r.RawRequest.Context())
+				return nil
+			},
+		)
+	case cfg.tokenProvider != nil:
 		provider := cfg.tokenProvider
-		client.AddRequestMiddleware(func(_ *resty.Client, r *resty.Request) error {
-			token, err := provider.Token(r.Context())
-			if err != nil {
-				return err
-			}
-			if token == "" {
-				return ErrViyaAuthFailed
-			}
-			r.SetAuthScheme("Bearer").SetAuthToken(token)
-			return nil
-		})
+		client.SetRequestMiddlewares(
+			func(_ *resty.Client, r *resty.Request) error {
+				token, err := provider.Token(r.Context())
+				if err != nil {
+					return err
+				}
+				if token == "" {
+					return ErrViyaAuthFailed
+				}
+				r.SetAuthScheme("Bearer").SetAuthToken(token)
+				return nil
+			},
+			resty.MiddlewareRequestCreate,
+		)
 	}
 
-	return result
+	return result, nil
+}
+
+// NewClient creates a SAS Viya REST client bound to baseURL.
+//
+// Deprecated: use New, which returns configuration errors instead of panicking.
+// The ctx parameter is ignored.
+func NewClient(_ context.Context, opts ...Option) *Client {
+	client, err := New(opts...)
+	if err != nil {
+		panic(err)
+	}
+	return client
 }
 
 // Close releases idle connections held by the underlying HTTP client.
@@ -192,6 +276,31 @@ func (c *Client) Close() error {
 		httpClient.CloseIdleConnections()
 	}
 	return c.client.Close()
+}
+
+func normalizeBaseURL(u *url.URL) (*url.URL, error) {
+	if u == nil {
+		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "must not be nil"}
+	}
+	if u.Opaque != "" {
+		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "must be a hierarchical URL"}
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "scheme must be http or https"}
+	}
+	if u.Host == "" {
+		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "must include a host"}
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "must not include a query or fragment"}
+	}
+
+	normalized := *u
+	normalized.Scheme = scheme
+	normalized.Path = strings.TrimRight(normalized.Path, "/")
+	normalized.RawPath = strings.TrimRight(normalized.RawPath, "/")
+	return &normalized, nil
 }
 
 // retryDelay honors Retry-After for every retryable response, not only the
