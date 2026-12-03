@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type staticTokenProvider string
@@ -57,9 +58,7 @@ func TestTokenURLWithTrailingSlash(t *testing.T) {
 
 	baseURL, _ := url.Parse("https://viya.example.com/")
 	client := NewClient(context.Background(), WithBaseURL(baseURL))
-	// TokenURL uses fmt.Sprintf and does not remove trailing slash from baseURL;
-	// the double-slash is a known cosmetic quirk.
-	assert.Equal(t, "https://viya.example.com//SASLogon/oauth/token", client.TokenURL())
+	assert.Equal(t, "https://viya.example.com/SASLogon/oauth/token", client.TokenURL())
 }
 
 func TestWithRoundTripper(t *testing.T) {
@@ -99,5 +98,83 @@ func TestNewClientSetsBearerAuthorizationHeader(t *testing.T) {
 	}
 	if resp.StatusCode() != http.StatusNoContent {
 		t.Fatalf("status = %d, want %d", resp.StatusCode(), http.StatusNoContent)
+	}
+}
+
+func TestNewValidatesBaseURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		url  string
+	}{
+		{name: "missing", url: ""},
+		{name: "relative", url: "viya.example.com"},
+		{name: "unsupported scheme", url: "ftp://viya.example.com"},
+		{name: "missing host", url: "https:///viya"},
+		{name: "query", url: "https://viya.example.com?x=1"},
+		{name: "fragment", url: "https://viya.example.com#fragment"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			opts := []Option{}
+			if tt.url != "" {
+				u, err := url.Parse(tt.url)
+				require.NoError(t, err)
+				opts = append(opts, WithBaseURL(u))
+			}
+			_, err := New(opts...)
+			assert.Error(t, err)
+		})
+	}
+}
+
+func TestNewNormalizesBaseURL(t *testing.T) {
+	t.Parallel()
+
+	u, err := url.Parse("https://viya.example.com/viya/")
+	require.NoError(t, err)
+
+	client, err := New(WithBaseURL(u))
+	require.NoError(t, err)
+	assert.Equal(t, "https://viya.example.com/viya", client.baseURL)
+}
+
+func TestNewRequestMiddleware(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.Header.Get("X-Request-Middleware"), "applied"; got != want {
+			t.Errorf("X-Request-Middleware = %q, want %q", got, want)
+		}
+		if got, want := r.Header.Get("User-Agent"), "go-viya-test"; got != want {
+			t.Errorf("User-Agent = %q, want %q", got, want)
+		}
+		if got, want := r.Header.Get("X-Default"), "yes"; got != want {
+			t.Errorf("X-Default = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	client, err := New(
+		WithBaseURL(u),
+		WithUserAgent("go-viya-test"),
+		WithHeaders(map[string]string{"X-Default": "yes"}),
+		WithRequestMiddleware(func(req *http.Request) error {
+			req.Header.Set("X-Request-Middleware", "applied")
+			return nil
+		}),
+	)
+	require.NoError(t, err)
+
+	if _, err := client.GetBatchContexts(t.Context()); err != nil {
+		t.Fatalf("GetBatchContexts() error = %v", err)
 	}
 }

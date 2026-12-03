@@ -116,7 +116,7 @@ func TestCreateMLProjectSendsSASMCPPayload(t *testing.T) {
 }
 
 func TestCreateMLProjectRejectsMissingRequiredFields(t *testing.T) {
-	client := NewClient(t.Context(), WithBaseURL(&url.URL{}), WithTokenProvider(staticTokenProvider("token")))
+	client := NewClient(t.Context(), WithBaseURL(&url.URL{Scheme: "https", Host: "viya.example.com"}), WithTokenProvider(staticTokenProvider("token")))
 
 	_, err := client.CreateMLProject(t.Context(), CreateMLProjectRequest{})
 	if err == nil {
@@ -304,7 +304,7 @@ func TestScoreDataSendsMASStepPayload(t *testing.T) {
 }
 
 func TestScoreDataRejectsEmptyIDs(t *testing.T) {
-	client := NewClient(t.Context(), WithBaseURL(&url.URL{}), WithTokenProvider(staticTokenProvider("token")))
+	client := NewClient(t.Context(), WithBaseURL(&url.URL{Scheme: "https", Host: "viya.example.com"}), WithTokenProvider(staticTokenProvider("token")))
 
 	_, err := client.ScoreData(t.Context(), "", "score", ScoreDataRequest{})
 	if err == nil {

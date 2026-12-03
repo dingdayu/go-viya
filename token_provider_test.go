@@ -1,14 +1,13 @@
 package viya
 
 import (
-	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"resty.dev/v3"
 )
 
 func TestErrInvalidParameterError(t *testing.T) {
@@ -30,26 +29,27 @@ func TestNewClientWithAllOptions(t *testing.T) {
 	baseURL, err := url.Parse("https://viya.example.com")
 	require.NoError(t, err)
 
-	client := NewClient(context.Background(),
+	client, err := New(
 		WithBaseURL(baseURL),
 		WithRoundTripper(nil),
 		WithTokenProvider(staticTokenProvider("test-token")),
 	)
+	require.NoError(t, err)
 	assert.NotNil(t, client)
 }
 
-func TestWithAuthMiddlewareAndTokenProviderConflict(t *testing.T) {
+func TestNewRejectsMiddlewareAndTokenProvider(t *testing.T) {
 	t.Parallel()
 
 	baseURL, err := url.Parse("https://viya.example.com")
 	require.NoError(t, err)
 
-	client := NewClient(context.Background(),
+	_, err = New(
 		WithBaseURL(baseURL),
 		WithTokenProvider(staticTokenProvider("token-from-provider")),
-		WithAuthMiddleware(func(_ *resty.Client, _ *resty.Request) error {
+		WithRequestMiddleware(func(*http.Request) error {
 			return nil
 		}),
 	)
-	assert.NotNil(t, client)
+	require.Error(t, err)
 }
