@@ -31,10 +31,10 @@ cd examples/viya-cli
 go install .
 ```
 
-Or run without installing:
+Or, from the same directory, run without installing:
 
 ```bash
-go run ./examples/viya-cli run --code "data _null_; put 'hello from viya-cli'; run;"
+go run . run --code "data _null_; put 'hello from viya-cli'; run;"
 ```
 
 ## Configuration
