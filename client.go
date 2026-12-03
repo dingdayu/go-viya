@@ -166,14 +166,14 @@ func New(opts ...Option) (*Client, error) {
 	}
 
 	if cfg.baseURL == nil {
-		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "WithBaseURL is required"}
+		return nil, &InvalidParameterError{Parameter: "baseURL", Reason: "WithBaseURL is required"}
 	}
 	baseURL, err := normalizeBaseURL(cfg.baseURL)
 	if err != nil {
 		return nil, err
 	}
 	if cfg.requestMiddleware != nil && cfg.tokenProvider != nil {
-		return nil, &ErrInvalidParameter{
+		return nil, &InvalidParameterError{
 			Parameter: "WithRequestMiddleware",
 			Reason:    "cannot be combined with WithTokenProvider",
 		}
@@ -280,20 +280,20 @@ func (c *Client) Close() error {
 
 func normalizeBaseURL(u *url.URL) (*url.URL, error) {
 	if u == nil {
-		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "must not be nil"}
+		return nil, &InvalidParameterError{Parameter: "baseURL", Reason: "must not be nil"}
 	}
 	if u.Opaque != "" {
-		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "must be a hierarchical URL"}
+		return nil, &InvalidParameterError{Parameter: "baseURL", Reason: "must be a hierarchical URL"}
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "scheme must be http or https"}
+		return nil, &InvalidParameterError{Parameter: "baseURL", Reason: "scheme must be http or https"}
 	}
 	if u.Host == "" {
-		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "must include a host"}
+		return nil, &InvalidParameterError{Parameter: "baseURL", Reason: "must include a host"}
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return nil, &ErrInvalidParameter{Parameter: "baseURL", Reason: "must not include a query or fragment"}
+		return nil, &InvalidParameterError{Parameter: "baseURL", Reason: "must not include a query or fragment"}
 	}
 
 	normalized := *u

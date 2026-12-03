@@ -22,21 +22,21 @@ func (c *Client) RefreshIdentitiesCache(ctx context.Context) error {
 	return err
 }
 
-// IdentitiesUsers describes a user entry returned by the SAS Viya Identities API.
-type IdentitiesUsers struct {
+// IdentityUser describes a user entry returned by the SAS Viya Identities API.
+type IdentityUser struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
-	ProviderId  string `json:"providerId"`
+	ProviderID  string `json:"providerId"`
 	Type        string `json:"type"`
 	Description string `json:"description"`
 	State       string `json:"state"`
 }
 
-// IdentitiesUsersResp is a collection of SAS Viya identity users.
-type IdentitiesUsersResp = ListResponse[IdentitiesUsers]
+// IdentityUsersResponse is a collection of SAS Viya identity users.
+type IdentityUsersResponse = ListResponse[IdentityUser]
 
 // GetIdentitiesUsers returns up to 100 SAS Viya identity users.
-func (c *Client) GetIdentitiesUsers(ctx context.Context, opts ...ListOptions) (identitiesUserResp IdentitiesUsersResp, err error) {
+func (c *Client) GetIdentitiesUsers(ctx context.Context, opts ...ListOptions) (identitiesUserResp IdentityUsersResponse, err error) {
 	options := firstListOptions(opts)
 	if options.Limit <= 0 {
 		options.Limit = 100

@@ -18,13 +18,13 @@ import (
 // caslibName on serverID using the supplied tableName.
 func (c *Client) UploadCSVToCASTable(ctx context.Context, serverID string, caslibName string, tableName string, csv []byte) (resp CASTable, err error) {
 	if serverID == "" {
-		return resp, &ErrInvalidParameter{Parameter: "serverID", Reason: "must not be empty"}
+		return resp, &InvalidParameterError{Parameter: "serverID", Reason: "must not be empty"}
 	}
 	if caslibName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "caslibName", Reason: "must not be empty"}
+		return resp, &InvalidParameterError{Parameter: "caslibName", Reason: "must not be empty"}
 	}
 	if tableName == "" {
-		return resp, &ErrInvalidParameter{Parameter: "tableName", Reason: "must not be empty"}
+		return resp, &InvalidParameterError{Parameter: "tableName", Reason: "must not be empty"}
 	}
 
 	return c.UploadCSVToCASTableFromReader(ctx, serverID, caslibName, tableName, bytes.NewReader(csv))
