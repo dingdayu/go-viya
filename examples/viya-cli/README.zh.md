@@ -23,7 +23,8 @@
 从仓库根目录：
 
 ```bash
-go install ./examples/viya-cli
+cd examples/viya-cli
+go install .
 ```
 
 或者不安装直接运行：

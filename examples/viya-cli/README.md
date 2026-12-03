@@ -27,7 +27,8 @@ Project workflow files are separate from user workflow config:
 From the repository root:
 
 ```bash
-go install ./examples/viya-cli
+cd examples/viya-cli
+go install .
 ```
 
 Or run without installing:
