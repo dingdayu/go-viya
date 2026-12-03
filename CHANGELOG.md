@@ -49,6 +49,32 @@ This project follows [Semantic Versioning](https://semver.org/).
 * add tests for UploadFile, GetComputeJobsList, GetIdentitiesUsers, GetConfiguration
 * add t.Helper() to test helpers
 
+## [0.9.0](https://github.com/dingdayu/go-viya/compare/v0.8.1...v0.9.0) (2026-12-02)
+
+
+### Features
+
+* add default timeout, retries, and client close ([#47](https://github.com/dingdayu/go-viya/issues/47)) ([dbd0371](https://github.com/dingdayu/go-viya/commit/dbd0371c11f733401f6d050ee23f8b4603730da5))
+* add pagination iterator and wait helpers ([#52](https://github.com/dingdayu/go-viya/issues/52)) ([7c18313](https://github.com/dingdayu/go-viya/commit/7c183134164849b59ebb2a4ccb6d5ae677df2058))
+* add typed API errors and shared request executor ([#45](https://github.com/dingdayu/go-viya/issues/45)) ([fc9902f](https://github.com/dingdayu/go-viya/commit/fc9902fad7091fd9398728625bc61e683ad2103b))
+
+
+### Bug Fixes
+
+* preserve OAuth error causes and share token refreshes ([#48](https://github.com/dingdayu/go-viya/issues/48)) ([2be6863](https://github.com/dingdayu/go-viya/commit/2be68639f827cab4b6d10cb37b9ab2aa27319dfe))
+* reject unsafe hypermedia links ([#51](https://github.com/dingdayu/go-viya/issues/51)) ([b2945f2](https://github.com/dingdayu/go-viya/commit/b2945f2e3decc1c60ab71efc78e17dc65ebc5369))
+
+
+### Code Refactoring
+
+* route compute helpers through the shared executor ([#49](https://github.com/dingdayu/go-viya/issues/49)) ([2c32fdd](https://github.com/dingdayu/go-viya/commit/2c32fdd02b4df5a9c80b279cf6ebbd2946b6ef64))
+* route remaining service helpers through the shared executor ([#50](https://github.com/dingdayu/go-viya/issues/50)) ([dce457d](https://github.com/dingdayu/go-viya/commit/dce457d711afc06e0456ea2ee97813b0eeb6dd0c))
+
+
+### Miscellaneous Chores
+
+* add coverage gate, govulncheck, and sync v0.9 docs ([#53](https://github.com/dingdayu/go-viya/issues/53)) ([e98c354](https://github.com/dingdayu/go-viya/commit/e98c3542b40175f583381f328899510b2e7543f0))
+
 ## [0.8.1](https://github.com/dingdayu/go-viya/compare/v0.8.0...v0.8.1) (2026-12-01)
 
 
