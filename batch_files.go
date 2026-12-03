@@ -69,9 +69,10 @@ func (c *Client) DownloadBatchFile(ctx context.Context, fileSetId string, fileNa
 	}
 
 	resp, err := c.do(ctx, "DownloadBatchFile", apiCall{
-		method: http.MethodGet,
-		path:   c.apiPath("/batch/fileSets/%s/files/%s", fileSetId, fileName),
-		accept: AcceptOctetError,
+		method:  http.MethodGet,
+		path:    c.apiPath("/batch/fileSets/%s/files/%s", fileSetId, fileName),
+		accept:  AcceptOctetError,
+		rawBody: true,
 	})
 	if err != nil {
 		return nil, err
@@ -97,9 +98,10 @@ func (c *Client) OpenBatchFile(ctx context.Context, fileSetId string, fileName s
 	}
 
 	resp, err := c.do(ctx, "OpenBatchFile", apiCall{
-		method: http.MethodGet,
-		path:   c.apiPath("/batch/fileSets/%s/files/%s", fileSetId, fileName),
-		accept: AcceptOctetError,
+		method:  http.MethodGet,
+		path:    c.apiPath("/batch/fileSets/%s/files/%s", fileSetId, fileName),
+		accept:  AcceptOctetError,
+		rawBody: true,
 	})
 	if err != nil {
 		return nil, err

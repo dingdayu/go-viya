@@ -83,9 +83,10 @@ func (c *Client) DownloadFile(ctx context.Context, fileID string) (content []byt
 	}
 
 	resp, err := c.do(ctx, "DownloadFile", apiCall{
-		method: http.MethodGet,
-		path:   c.apiPath("/files/files/%s/content", fileID),
-		accept: AcceptOctetError,
+		method:  http.MethodGet,
+		path:    c.apiPath("/files/files/%s/content", fileID),
+		accept:  AcceptOctetError,
+		rawBody: true,
 	})
 	if err != nil {
 		return nil, err
@@ -108,9 +109,10 @@ func (c *Client) OpenFile(ctx context.Context, fileID string) (io.ReadCloser, er
 	}
 
 	resp, err := c.do(ctx, "OpenFile", apiCall{
-		method: http.MethodGet,
-		path:   c.apiPath("/files/files/%s/content", fileID),
-		accept: AcceptOctetError,
+		method:  http.MethodGet,
+		path:    c.apiPath("/files/files/%s/content", fileID),
+		accept:  AcceptOctetError,
+		rawBody: true,
 	})
 	if err != nil {
 		return nil, err

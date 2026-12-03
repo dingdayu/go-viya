@@ -51,6 +51,7 @@ type apiCall struct {
 	headers     map[string]string
 	query       map[string]string
 	prepare     func(*resty.Request)
+	rawBody     bool
 }
 
 // do executes an API call and applies the shared request behavior: media type
@@ -84,6 +85,9 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*resty.R
 	}
 	if in.prepare != nil {
 		in.prepare(req)
+	}
+	if in.rawBody {
+		req.SetResponseDoNotParse(true)
 	}
 
 	resp, err := req.Execute(in.method, in.path)

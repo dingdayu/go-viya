@@ -220,3 +220,29 @@ func TestOpenFileReturnsReader(t *testing.T) {
 		t.Fatalf("content = %q, want %q", got, want)
 	}
 }
+
+func TestDownloadFileReturnsStructuredErrorForRawBody(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", AcceptSASError)
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"missing file","error":{"code":"notFound"}}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	_, err = client.DownloadFile(t.Context(), "missing")
+	if !IsNotFound(err) {
+		t.Fatalf("DownloadFile() error = %v, want 404", err)
+	}
+	apiErr, ok := AsAPIError(err)
+	if !ok || apiErr.Message != "missing file" || apiErr.Code != "notFound" {
+		t.Fatalf("APIError = %#v, want structured error body", apiErr)
+	}
+}
