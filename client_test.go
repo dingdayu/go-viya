@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 type staticTokenProvider string
@@ -224,4 +225,27 @@ func TestNewPreservesEscapedBasePath(t *testing.T) {
 	client, err := New(WithBaseURL(u))
 	require.NoError(t, err)
 	assert.Equal(t, "https://viya.example.com/tenant%2Fname", client.baseURL)
+}
+
+func TestWithTracerProvider(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	client, err := New(
+		WithBaseURL(u),
+		WithTracerProvider(noop.NewTracerProvider()),
+	)
+	require.NoError(t, err)
+
+	if _, err := client.GetBatchContexts(t.Context()); err != nil {
+		t.Fatalf("GetBatchContexts() error = %v", err)
+	}
 }
