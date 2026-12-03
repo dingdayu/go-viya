@@ -112,7 +112,7 @@ func TestCancelComputeSessionSendsIfMatch(t *testing.T) {
 	}
 	client := NewClient(t.Context(), WithBaseURL(u))
 
-	state, err := client.CancelComputeSession(t.Context(), "session-1", `"etag-1"`)
+	state, err := client.CancelComputeSession(t.Context(), "session-1", WithIfMatch(`"etag-1"`))
 	if err != nil {
 		t.Fatalf("CancelComputeSession() error = %v", err)
 	}
@@ -142,5 +142,30 @@ func TestDeleteComputeSessionAcceptsAcceptedStatus(t *testing.T) {
 
 	if err := client.DeleteComputeSession(t.Context(), "session-1"); err != nil {
 		t.Fatalf("DeleteComputeSession() error = %v", err)
+	}
+}
+
+func TestGetComputeSessionInfoExposesETag(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", `"session-etag"`)
+		_, _ = w.Write([]byte(`{"id":"session-1","state":"idle"}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	session, err := client.GetComputeSessionInfo(t.Context(), "session-1")
+	if err != nil {
+		t.Fatalf("GetComputeSessionInfo() error = %v", err)
+	}
+	if got, want := session.ETag, `"session-etag"`; got != want {
+		t.Fatalf("ETag = %q, want %q", got, want)
 	}
 }

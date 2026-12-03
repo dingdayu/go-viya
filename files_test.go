@@ -1,6 +1,7 @@
 package viya
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -163,4 +164,85 @@ func TestDownloadFileReturnsStatusError(t *testing.T) {
 		t.Fatal("DownloadFile() error = nil, want error")
 	}
 	requireAPIStatus(t, err, http.StatusNotFound)
+}
+
+func TestDownloadFileToStreamsContent(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.RequestURI, "/files/files/file-1/content"; got != want {
+			t.Fatalf("request URI = %q, want %q", got, want)
+		}
+		_, _ = w.Write([]byte("streamed"))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	var out bytes.Buffer
+	if err := client.DownloadFileTo(t.Context(), "file-1", &out); err != nil {
+		t.Fatalf("DownloadFileTo() error = %v", err)
+	}
+	if got, want := out.String(), "streamed"; got != want {
+		t.Fatalf("content = %q, want %q", got, want)
+	}
+}
+
+func TestOpenFileReturnsReader(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("reader"))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	reader, err := client.OpenFile(t.Context(), "file-1")
+	if err != nil {
+		t.Fatalf("OpenFile() error = %v", err)
+	}
+	defer reader.Close()
+
+	content, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read file = %v", err)
+	}
+	if got, want := string(content), "reader"; got != want {
+		t.Fatalf("content = %q, want %q", got, want)
+	}
+}
+
+func TestDownloadFileReturnsStructuredErrorForRawBody(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", AcceptSASError)
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"missing file","error":{"code":"notFound"}}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	_, err = client.DownloadFile(t.Context(), "missing")
+	if !IsNotFound(err) {
+		t.Fatalf("DownloadFile() error = %v, want 404", err)
+	}
+	apiErr, ok := AsAPIError(err)
+	if !ok || apiErr.Message != "missing file" || apiErr.Code != "notFound" {
+		t.Fatalf("APIError = %#v, want structured error body", apiErr)
+	}
 }

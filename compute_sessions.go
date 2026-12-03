@@ -26,6 +26,8 @@ type ComputeSession struct {
 	CreationTimeStamp    time.Time                 `json:"creationTimeStamp"`
 	Version              int                       `json:"version"`
 	Links                []Link                    `json:"links"`
+	// ETag is the current resource ETag from the response, when provided.
+	ETag string `json:"-"`
 }
 
 // ComputeSessionsResponse is a collection of SAS Viya Compute sessions.
@@ -76,13 +78,17 @@ func (c *Client) GetComputeSessionInfo(ctx context.Context, sessionId string) (r
 		return resp, err
 	}
 
-	_, err = c.do(ctx, "GetComputeSessionInfo", apiCall{
+	httpResp, err := c.do(ctx, "GetComputeSessionInfo", apiCall{
 		method: http.MethodGet,
 		path:   c.apiPath("/compute/sessions/%s", sessionId),
 		accept: AcceptComputeSession,
 		result: &resp,
 	})
-	return resp, err
+	if err != nil {
+		return resp, err
+	}
+	resp.ETag = httpResp.Header().Get("ETag")
+	return resp, nil
 }
 
 // DeleteComputeSession deletes a SAS Viya Compute session.
@@ -120,7 +126,7 @@ func (c *Client) GetComputeSessionState(ctx context.Context, sessionId string) (
 // SetComputeSessionState updates the state of a SAS Viya Compute session.
 //
 // SAS Viya requires the current ETag in ifMatch for this operation.
-func (c *Client) SetComputeSessionState(ctx context.Context, sessionId string, state string, ifMatch string) (newState string, err error) {
+func (c *Client) SetComputeSessionState(ctx context.Context, sessionId string, state string, opts ...RequestOption) (newState string, err error) {
 	if err := requireNonEmpty("sessionId", sessionId); err != nil {
 		return "", err
 	}
@@ -129,7 +135,7 @@ func (c *Client) SetComputeSessionState(ctx context.Context, sessionId string, s
 		method:  http.MethodPut,
 		path:    c.apiPath("/compute/sessions/%s/state", sessionId),
 		accept:  AcceptTextError,
-		ifMatch: ifMatch,
+		ifMatch: applyRequestOptions(opts).ifMatch,
 		query:   map[string]string{"value": state},
 	})
 	if err != nil {
@@ -140,10 +146,10 @@ func (c *Client) SetComputeSessionState(ctx context.Context, sessionId string, s
 }
 
 // CancelComputeSession requests cancellation of running work in a SAS Viya Compute session.
-func (c *Client) CancelComputeSession(ctx context.Context, sessionId string, ifMatch string) (state string, err error) {
+func (c *Client) CancelComputeSession(ctx context.Context, sessionId string, opts ...RequestOption) (state string, err error) {
 	if err := requireNonEmpty("sessionId", sessionId); err != nil {
 		return "", err
 	}
 
-	return c.SetComputeSessionState(ctx, sessionId, "canceled", ifMatch)
+	return c.SetComputeSessionState(ctx, sessionId, "canceled", opts...)
 }

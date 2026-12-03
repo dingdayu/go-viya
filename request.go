@@ -15,6 +15,30 @@ import (
 
 const contentTypeJSON = "application/json"
 
+// RequestOption configures a single API request.
+type RequestOption func(*requestOptions)
+
+type requestOptions struct {
+	ifMatch string
+}
+
+// WithIfMatch sets the If-Match header for a state-changing request.
+func WithIfMatch(etag string) RequestOption {
+	return func(o *requestOptions) {
+		o.ifMatch = etag
+	}
+}
+
+func applyRequestOptions(opts []RequestOption) requestOptions {
+	var options requestOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
+	return options
+}
+
 // apiCall describes one SAS Viya REST request.
 type apiCall struct {
 	method      string
@@ -27,6 +51,7 @@ type apiCall struct {
 	headers     map[string]string
 	query       map[string]string
 	prepare     func(*resty.Request)
+	rawBody     bool
 }
 
 // do executes an API call and applies the shared request behavior: media type
@@ -60,6 +85,9 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*resty.R
 	}
 	if in.prepare != nil {
 		in.prepare(req)
+	}
+	if in.rawBody {
+		req.SetResponseDoNotParse(true)
 	}
 
 	resp, err := req.Execute(in.method, in.path)

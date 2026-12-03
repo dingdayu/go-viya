@@ -21,6 +21,8 @@ type ComputeJob struct {
 	ListingStatistics  *ComputeOutputStatistics `json:"listingStatistics,omitempty"`
 	Version            int                      `json:"version"`
 	Links              []Link                   `json:"links"`
+	// ETag is the current resource ETag from the response, when provided.
+	ETag string `json:"-"`
 }
 
 // ComputeJobsResponse is a collection of SAS Viya Compute jobs.
@@ -79,13 +81,17 @@ func (c *Client) GetComputeJobInfo(ctx context.Context, sessionId string, jobId 
 		return resp, err
 	}
 
-	_, err = c.do(ctx, "GetComputeJobInfo", apiCall{
+	httpResp, err := c.do(ctx, "GetComputeJobInfo", apiCall{
 		method: http.MethodGet,
 		path:   c.apiPath("/compute/sessions/%s/jobs/%s", sessionId, jobId),
 		accept: AcceptComputeJob,
 		result: &resp,
 	})
-	return resp, err
+	if err != nil {
+		return resp, err
+	}
+	resp.ETag = httpResp.Header().Get("ETag")
+	return resp, nil
 }
 
 // DeleteComputeJob deletes a SAS Viya Compute job and its session access points.
@@ -129,7 +135,7 @@ func (c *Client) GetComputeJobState(ctx context.Context, sessionId string, jobId
 // SetComputeJobState updates the state of a SAS Viya Compute job.
 //
 // SAS Viya requires the current ETag in ifMatch for this operation.
-func (c *Client) SetComputeJobState(ctx context.Context, sessionId string, jobId string, state string, ifMatch string) (newState string, err error) {
+func (c *Client) SetComputeJobState(ctx context.Context, sessionId string, jobId string, state string, opts ...RequestOption) (newState string, err error) {
 	if err := requireNonEmpty("sessionId", sessionId); err != nil {
 		return "", err
 	}
@@ -141,7 +147,7 @@ func (c *Client) SetComputeJobState(ctx context.Context, sessionId string, jobId
 		method:  http.MethodPut,
 		path:    c.apiPath("/compute/sessions/%s/jobs/%s/state", sessionId, jobId),
 		accept:  AcceptTextError,
-		ifMatch: ifMatch,
+		ifMatch: applyRequestOptions(opts).ifMatch,
 		query:   map[string]string{"value": state},
 	})
 	if err != nil {
@@ -181,7 +187,7 @@ func (c *Client) WaitComputeJobCompleted(ctx context.Context, sessionId string, 
 }
 
 // CancelComputeJob requests cancellation of a SAS Viya Compute job.
-func (c *Client) CancelComputeJob(ctx context.Context, sessionId string, jobId string, ifMatch string) (state string, err error) {
+func (c *Client) CancelComputeJob(ctx context.Context, sessionId string, jobId string, opts ...RequestOption) (state string, err error) {
 	if err := requireNonEmpty("sessionId", sessionId); err != nil {
 		return "", err
 	}
@@ -189,5 +195,5 @@ func (c *Client) CancelComputeJob(ctx context.Context, sessionId string, jobId s
 		return "", err
 	}
 
-	return c.SetComputeJobState(ctx, sessionId, jobId, "canceled", ifMatch)
+	return c.SetComputeJobState(ctx, sessionId, jobId, "canceled", opts...)
 }

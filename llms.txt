@@ -29,6 +29,8 @@ This repository is intentionally narrow in scope: it is not a generated client f
 - Auth failure sentinel: `ErrViyaAuthFailed`
 - Error handling: `APIError`, `AsAPIError`, `IsNotFound`, `IsConflict`, `IsUnauthorized`, `IsForbidden`, `IsRateLimited`, `IsServerError`, `ErrUnsafeLink`
 - Collections and waiting: `ListOptions`, `ListAll`, `WaitBatchJobCompleted`, `WaitComputeJobCompleted`
+- Streaming: `OpenFile`, `DownloadFileTo`, `OpenBatchFile`, `DownloadBatchFileTo`
+- Conditional updates: `WithIfMatch`
 
 ## What the library covers
 

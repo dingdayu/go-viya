@@ -183,6 +183,9 @@ func TestRunMLProjectGetsAndPutsWithRetrainAction(t *testing.T) {
 	if got, want := project.ID, "project 1"; got != want {
 		t.Fatalf("ID = %q, want %q", got, want)
 	}
+	if got, want := project.ETag, `"abc"`; got != want {
+		t.Fatalf("ETag = %q, want %q", got, want)
+	}
 	if got, want := len(calls), 2; got != want {
 		t.Fatalf("calls = %d, want %d", got, want)
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -124,6 +125,12 @@ func newAPIError(operation string, resp *resty.Response) *APIError {
 		RetryAfter: parseRetryAfter(resp.Header().Get("Retry-After")),
 	}
 	body := resp.Bytes()
+	if len(body) == 0 && !resp.IsRead && resp.Body != nil {
+		// Raw streaming requests disable Resty's auto-parse; read a bounded
+		// error body so callers still get structured API errors.
+		body, _ = io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes+1))
+		_ = resp.Body.Close()
+	}
 	stored := body
 	if len(stored) > maxErrorBodyBytes {
 		stored = stored[:maxErrorBodyBytes]
