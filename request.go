@@ -15,6 +15,30 @@ import (
 
 const contentTypeJSON = "application/json"
 
+// RequestOption configures a single API request.
+type RequestOption func(*requestOptions)
+
+type requestOptions struct {
+	ifMatch string
+}
+
+// WithIfMatch sets the If-Match header for a state-changing request.
+func WithIfMatch(etag string) RequestOption {
+	return func(o *requestOptions) {
+		o.ifMatch = etag
+	}
+}
+
+func applyRequestOptions(opts []RequestOption) requestOptions {
+	var options requestOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
+	return options
+}
+
 // apiCall describes one SAS Viya REST request.
 type apiCall struct {
 	method      string

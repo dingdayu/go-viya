@@ -1,6 +1,7 @@
 package viya
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -67,4 +68,30 @@ func TestUploadBatchFileFromReaderReturnsStatusError(t *testing.T) {
 		t.Fatal("UploadBatchFileFromReader() error = nil, want error")
 	}
 	requireAPIStatus(t, err, http.StatusNotFound)
+}
+
+func TestDownloadBatchFileToStreamsContent(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.RequestURI, "/batch/fileSets/fs%201/files/program.sas"; got != want {
+			t.Fatalf("request URI = %q, want %q", got, want)
+		}
+		_, _ = w.Write([]byte("batch stream"))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	var out bytes.Buffer
+	if err := client.DownloadBatchFileTo(t.Context(), "fs 1", "program.sas", &out); err != nil {
+		t.Fatalf("DownloadBatchFileTo() error = %v", err)
+	}
+	if got, want := out.String(), "batch stream"; got != want {
+		t.Fatalf("content = %q, want %q", got, want)
+	}
 }

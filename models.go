@@ -21,6 +21,8 @@ type MLProject struct {
 	ModifiedTimeStamp time.Time `json:"modifiedTimeStamp,omitempty"`
 	Version           int       `json:"version,omitempty"`
 	Links             []Link    `json:"links,omitempty"`
+	// ETag is the current resource ETag from the response, when provided.
+	ETag string `json:"-"`
 }
 
 // MLProjectsResponse is a collection of SAS Viya AutoML projects.
@@ -180,8 +182,9 @@ func (c *Client) RunMLProject(ctx context.Context, projectID string) (resp MLPro
 	if err := json.Unmarshal(projectPayload, &resp); err != nil {
 		return resp, fmt.Errorf("failed to decode ML project: %w", err)
 	}
+	resp.ETag = getResp.Header().Get("ETag")
 
-	_, err = c.do(ctx, "RunMLProject", apiCall{
+	putResp, err := c.do(ctx, "RunMLProject", apiCall{
 		method:      http.MethodPut,
 		path:        projectPath,
 		accept:      AcceptMLProject,
@@ -192,7 +195,13 @@ func (c *Client) RunMLProject(ctx context.Context, projectID string) (resp MLPro
 		body:        projectPayload,
 		result:      &resp,
 	})
-	return resp, err
+	if err != nil {
+		return resp, err
+	}
+	if etag := putResp.Header().Get("ETag"); etag != "" {
+		resp.ETag = etag
+	}
+	return resp, nil
 }
 
 // GetRegisteredModels returns models in the repository visible to the caller.

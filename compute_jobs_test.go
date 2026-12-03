@@ -107,7 +107,7 @@ func TestCancelComputeJobSendsIfMatch(t *testing.T) {
 	}
 	client := NewClient(t.Context(), WithBaseURL(u))
 
-	state, err := client.CancelComputeJob(t.Context(), "session-1", "0", `"job-etag"`)
+	state, err := client.CancelComputeJob(t.Context(), "session-1", "0", WithIfMatch(`"job-etag"`))
 	if err != nil {
 		t.Fatalf("CancelComputeJob() error = %v", err)
 	}

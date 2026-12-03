@@ -99,3 +99,35 @@ func (c *Client) DownloadFile(ctx context.Context, fileID string) (content []byt
 
 	return content, nil
 }
+
+// OpenFile returns a streaming reader for a SAS Viya Files Service file.
+// The caller must close the returned reader.
+func (c *Client) OpenFile(ctx context.Context, fileID string) (io.ReadCloser, error) {
+	if err := requireNonEmpty("fileID", fileID); err != nil {
+		return nil, err
+	}
+
+	resp, err := c.do(ctx, "OpenFile", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/files/files/%s/content", fileID),
+		accept: AcceptOctetError,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
+// DownloadFileTo streams a SAS Viya Files Service file into w.
+func (c *Client) DownloadFileTo(ctx context.Context, fileID string, w io.Writer) error {
+	reader, err := c.OpenFile(ctx, fileID)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+
+	if _, err := io.Copy(w, reader); err != nil {
+		return fmt.Errorf("failed to copy file content: %w", err)
+	}
+	return nil
+}
