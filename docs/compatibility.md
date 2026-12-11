@@ -47,8 +47,9 @@ the module proxy.
 
 ## Compatibility checks
 
-CI runs `gorelease -base=latest` on every pull request. Before a release, the
-same check must pass against the previous release tag.
+CI runs `gorelease -base=latest` and an `apidiff -incompatible` comparison
+against the latest tag on every pull request. Before a release, the same checks
+must pass against the previous release tag.
 
 ## Out of scope
 

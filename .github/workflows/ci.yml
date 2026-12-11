@@ -53,6 +53,19 @@ jobs:
       - name: Check compatibility
         run: go run golang.org/x/exp/cmd/gorelease@latest -base=latest
 
+      - name: Enforce incompatible API diff
+        run: |
+          base=$(git describe --tags --abbrev=0)
+          rm -rf /tmp/apidiff-base /tmp/old.export /tmp/new.export
+          git worktree add --detach /tmp/apidiff-base "$base"
+          (cd /tmp/apidiff-base && go run golang.org/x/exp/cmd/apidiff@latest -w /tmp/old.export github.com/dingdayu/go-viya)
+          go run golang.org/x/exp/cmd/apidiff@latest -w /tmp/new.export github.com/dingdayu/go-viya
+          changes=$(go run golang.org/x/exp/cmd/apidiff@latest -incompatible /tmp/old.export /tmp/new.export)
+          if [ -n "$changes" ]; then
+            echo "$changes"
+            exit 1
+          fi
+
   compat:
     name: Go ${{ matrix.go }} compatibility
     runs-on: ubuntu-latest
