@@ -256,3 +256,24 @@ func TestAPIErrorParsesBodyLargerThanRetainedLimit(t *testing.T) {
 		t.Errorf("Body length = %d, want %d", len(apiErr.Body), maxErrorBodyBytes)
 	}
 }
+
+func TestAPIErrorStatusHelpers(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		status  int
+		check   func(error) bool
+		matches bool
+	}{
+		{status: http.StatusForbidden, check: IsForbidden, matches: true},
+		{status: http.StatusTooManyRequests, check: IsRateLimited, matches: true},
+		{status: http.StatusNotFound, check: IsForbidden, matches: false},
+	}
+
+	for _, tt := range tests {
+		err := &APIError{StatusCode: tt.status}
+		if got := tt.check(err); got != tt.matches {
+			t.Errorf("status %d helper = %v, want %v", tt.status, got, tt.matches)
+		}
+	}
+}

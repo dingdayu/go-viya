@@ -2,6 +2,7 @@ package viya
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
@@ -248,4 +249,15 @@ func TestWithTracerProvider(t *testing.T) {
 	if _, err := client.GetBatchContexts(t.Context()); err != nil {
 		t.Fatalf("GetBatchContexts() error = %v", err)
 	}
+}
+
+func TestWithTLSConfig(t *testing.T) {
+	t.Parallel()
+
+	client, err := New(
+		WithBaseURL(&url.URL{Scheme: "https", Host: "viya.example.com"}),
+		WithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12}),
+	)
+	require.NoError(t, err)
+	assert.NotNil(t, client)
 }

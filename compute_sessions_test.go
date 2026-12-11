@@ -169,3 +169,60 @@ func TestGetComputeSessionInfoExposesETag(t *testing.T) {
 		t.Fatalf("ETag = %q, want %q", got, want)
 	}
 }
+
+func TestGetComputeSessionsList(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/compute/sessions"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		if got, want := r.Header.Get("Accept-Item"), "application/vnd.sas.compute.session+json"; got != want {
+			t.Fatalf("Accept-Item = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"count":1,"items":[{"id":"session-1","state":"idle"}]}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	sessions, err := client.GetComputeSessionsList(t.Context())
+	if err != nil {
+		t.Fatalf("GetComputeSessionsList() error = %v", err)
+	}
+	if len(sessions.Items) != 1 || sessions.Items[0].ID != "session-1" {
+		t.Fatalf("Items = %#v, want session-1", sessions.Items)
+	}
+}
+
+func TestGetComputeSessionInfo(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/compute/sessions/session-1"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"session-1","state":"idle"}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	session, err := client.GetComputeSessionInfo(t.Context(), "session-1")
+	if err != nil {
+		t.Fatalf("GetComputeSessionInfo() error = %v", err)
+	}
+	if got, want := session.State, "idle"; got != want {
+		t.Fatalf("State = %q, want %q", got, want)
+	}
+}

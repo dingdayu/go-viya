@@ -1,9 +1,11 @@
 package viya
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -61,4 +63,70 @@ func TestGetIdentitiesUsersReturnsStatusError(t *testing.T) {
 		t.Fatal("GetIdentitiesUsers() error = nil, want error")
 	}
 	requireAPIStatus(t, err, http.StatusUnauthorized)
+}
+
+func TestRefreshIdentitiesCache(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.Method, http.MethodPost; got != want {
+			t.Fatalf("method = %q, want %q", got, want)
+		}
+		if got, want := r.URL.Path, "/identities/cache/refreshes"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	if err := client.RefreshIdentitiesCache(t.Context()); err != nil {
+		t.Fatalf("RefreshIdentitiesCache() error = %v", err)
+	}
+}
+
+func TestUpdateIdentitiesLDAPObjectFilter(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			if got, want := r.URL.Query().Get("definitionName"), "sas.identities.providers.ldap.user"; got != want {
+				t.Fatalf("definitionName = %q, want %q", got, want)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"items":[{"objectFilter":"(old)","links":[{"rel":"update","method":"PUT","href":"/configuration/configurations/ldap","type":"application/json"}]}]}`))
+		case http.MethodPut:
+			if got, want := r.URL.Path, "/configuration/configurations/ldap"; got != want {
+				t.Fatalf("path = %q, want %q", got, want)
+			}
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatalf("decode body: %v", err)
+			}
+			filter, _ := body["objectFilter"].(string)
+			if !strings.Contains(filter, "sAMAccountName=alice") || !strings.Contains(filter, "sAMAccountName=bob") {
+				t.Fatalf("objectFilter = %q, want both users", filter)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Fatalf("unexpected method %q", r.Method)
+		}
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	if err := client.UpdateIdentitiesLDAPObjectFilter(t.Context(), []string{"alice", "bob"}); err != nil {
+		t.Fatalf("UpdateIdentitiesLDAPObjectFilter() error = %v", err)
+	}
 }

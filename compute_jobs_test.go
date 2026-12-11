@@ -200,3 +200,28 @@ func TestWaitComputeJobCompletedPollsImmediately(t *testing.T) {
 		t.Fatalf("requests = %d, want 1", got)
 	}
 }
+
+func TestDeleteComputeJob(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.Method, http.MethodDelete; got != want {
+			t.Fatalf("method = %q, want %q", got, want)
+		}
+		if got, want := r.URL.Path, "/compute/sessions/session-1/jobs/job-1"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	if err := client.DeleteComputeJob(t.Context(), "session-1", "job-1"); err != nil {
+		t.Fatalf("DeleteComputeJob() error = %v", err)
+	}
+}
