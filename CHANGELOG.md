@@ -49,6 +49,13 @@ This project follows [Semantic Versioning](https://semver.org/).
 * add tests for UploadFile, GetComputeJobsList, GetIdentitiesUsers, GetConfiguration
 * add t.Helper() to test helpers
 
+## [1.0.0](https://github.com/dingdayu/go-viya/compare/v0.10.0...v1.0.0) (2026-12-11)
+
+
+### Miscellaneous Chores
+
+* prepare v1.0.0 ([#65](https://github.com/dingdayu/go-viya/issues/65)) ([e134efe](https://github.com/dingdayu/go-viya/commit/e134efee156fe9c338ff8fab946b4855900c5318))
+
 ## [0.10.0](https://github.com/dingdayu/go-viya/compare/v0.9.0...v0.10.0) (2026-12-03)
 
 
