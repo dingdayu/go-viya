@@ -253,6 +253,7 @@ API 面设计得较小，并围绕经过测试的 SAS Viya 工作流逐步扩展
 ## 升级与迁移
 
 版本策略、v0.9 → v0.10 → v1.0 的变更说明和代码迁移示例见 [docs/upgrade.md](docs/upgrade.md)。
+v1.x 兼容性与弃用策略见 [docs/compatibility.md](docs/compatibility.md)。
 
 ## 开发
 

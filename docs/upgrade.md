@@ -213,10 +213,14 @@ no change.
 
 ## v0.10 → v1.0
 
-No breaking changes are planned. v1.0 freezes exported names, signatures, error
-sentinels, and JSON field semantics. After v1.0, breaking changes require a new
-major version, and a v2 requires the module path to become
-`github.com/dingdayu/go-viya/v2`.
+v1.0 contains no breaking changes from v0.10. It freezes exported names,
+signatures, error sentinels, and JSON field semantics. Deprecated symbols
+(`NewClient`, `ErrInvalidParameter`, and the default-client helpers) remain
+available through v1.x and will be removed no earlier than v2.0.0.
+
+After v1.0, breaking changes require a new major version, and a v2 requires the
+module path to become `github.com/dingdayu/go-viya/v2`. See
+[compatibility.md](compatibility.md) for the full policy.
 
 ## Pinning, rollback, and retraction
 
