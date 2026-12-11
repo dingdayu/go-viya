@@ -1,17 +1,15 @@
 # Upgrade Guide
 
 This guide describes the migration path for `go-viya` from v0.8 through v1.0.
-Sections marked **planned** are not available yet; they are published early so
-downstream users can schedule work. The authoritative checklist for each phase is
-tracked in the roadmap issue.
+The authoritative checklist for each phase is tracked in the roadmap issue.
 
 ## Status
 
 | Release | Status | Tracking |
 | --- | --- | --- |
-| v0.9.0 | In progress | #40 |
-| v0.10.0 | Planned | #41 |
-| v1.0.0 | Planned | #42 |
+| v0.9.0 | Released | #40 |
+| v0.10.0 | Released | #41 |
+| v1.0.0 | Stable | #42 |
 
 Roadmap: #43.
 
