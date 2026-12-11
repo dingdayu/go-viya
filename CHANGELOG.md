@@ -49,6 +49,31 @@ This project follows [Semantic Versioning](https://semver.org/).
 * add tests for UploadFile, GetComputeJobsList, GetIdentitiesUsers, GetConfiguration
 * add t.Helper() to test helpers
 
+## [1.0.0](https://github.com/dingdayu/go-viya/compare/v0.10.0...v1.0.0) (2026-12-11)
+
+
+### Stability
+
+This release freezes the exported API, error sentinels, and JSON field
+semantics. The compatibility and deprecation policy is documented in
+[`docs/compatibility.md`](docs/compatibility.md).
+
+There are no breaking changes from v0.10.0. `NewClient`,
+`ErrInvalidParameter`, and the default-client helpers remain available but
+deprecated; they will be removed no earlier than v2.0.0.
+
+### Quality
+
+* Root-package coverage is 81.4%.
+* CI runs `gorelease`, `apidiff -incompatible`, `govulncheck`, race tests, and
+  Go 1.26/1.27 compatibility jobs.
+* Added black-box tests, runnable examples, and fuzz targets for error decoding
+  and hyperlink resolution.
+
+### Miscellaneous Chores
+
+* prepare v1.0.0 ([#65](https://github.com/dingdayu/go-viya/issues/65)) ([e134efe](https://github.com/dingdayu/go-viya/commit/e134efee156fe9c338ff8fab946b4855900c5318))
+
 ## [0.10.0](https://github.com/dingdayu/go-viya/compare/v0.9.0...v0.10.0) (2026-12-03)
 
 
