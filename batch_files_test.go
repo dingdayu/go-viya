@@ -95,3 +95,112 @@ func TestDownloadBatchFileToStreamsContent(t *testing.T) {
 		t.Fatalf("content = %q, want %q", got, want)
 	}
 }
+
+func TestGetBatchFiles(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/batch/fileSets/fs 1/files"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"count":1,"items":[{"name":"program.sas","fileSetId":"fs 1"}]}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	files, err := client.GetBatchFiles(t.Context(), "fs 1")
+	if err != nil {
+		t.Fatalf("GetBatchFiles() error = %v", err)
+	}
+	if len(files.Items) != 1 || files.Items[0].Name != "program.sas" {
+		t.Fatalf("Items = %#v, want program.sas", files.Items)
+	}
+}
+
+func TestGetBatchFileInfo(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/batch/fileSets/fs 1/files/program.sas"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name":"program.sas","size":12}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	file, err := client.GetBatchFileInfo(t.Context(), "fs 1", "program.sas")
+	if err != nil {
+		t.Fatalf("GetBatchFileInfo() error = %v", err)
+	}
+	if got, want := file.Size, int64(12); got != want {
+		t.Fatalf("Size = %d, want %d", got, want)
+	}
+}
+
+func TestDownloadBatchFile(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/batch/fileSets/fs 1/files/program.sas"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		_, _ = w.Write([]byte("program"))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	content, err := client.DownloadBatchFile(t.Context(), "fs 1", "program.sas")
+	if err != nil {
+		t.Fatalf("DownloadBatchFile() error = %v", err)
+	}
+	if got, want := string(content), "program"; got != want {
+		t.Fatalf("content = %q, want %q", got, want)
+	}
+}
+
+func TestUploadBatchFile(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.Method, http.MethodPut; got != want {
+			t.Fatalf("method = %q, want %q", got, want)
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		if got, want := string(body), "program"; got != want {
+			t.Fatalf("body = %q, want %q", got, want)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	if err := client.UploadBatchFile(t.Context(), "fs 1", "program.sas", []byte("program")); err != nil {
+		t.Fatalf("UploadBatchFile() error = %v", err)
+	}
+}

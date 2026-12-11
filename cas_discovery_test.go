@@ -139,3 +139,57 @@ func TestGetCASTableRowsUsesDataTablesAndRowSets(t *testing.T) {
 		t.Fatalf("requests = %d, want %d", got, want)
 	}
 }
+
+func TestGetCASLibs(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/casManagement/servers/server 1/caslibs"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"count":1,"items":[{"name":"Public"}]}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	libs, err := client.GetCASLibs(t.Context(), "server 1", ListOptions{})
+	if err != nil {
+		t.Fatalf("GetCASLibs() error = %v", err)
+	}
+	if len(libs.Items) != 1 || libs.Items[0].Name != "Public" {
+		t.Fatalf("Items = %#v, want Public", libs.Items)
+	}
+}
+
+func TestGetCASTableInfo(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/casManagement/servers/server-1/caslibs/Public/tables/class"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name":"class","rowCount":19}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	table, err := client.GetCASTableInfo(t.Context(), "server-1", "Public", "class")
+	if err != nil {
+		t.Fatalf("GetCASTableInfo() error = %v", err)
+	}
+	if got, want := table.RowCount, int64(19); got != want {
+		t.Fatalf("RowCount = %d, want %d", got, want)
+	}
+}

@@ -318,3 +318,59 @@ func TestConcurrentTokenWaitersSurviveInitiatorCancellation(t *testing.T) {
 		t.Fatalf("token requests = %d, want 1", got)
 	}
 }
+
+func TestPasswordTokenProviderToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.FormValue("grant_type"), "password"; got != want {
+			t.Fatalf("grant_type = %q, want %q", got, want)
+		}
+		if got, want := r.FormValue("username"), "alice"; got != want {
+			t.Fatalf("username = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"password-token","token_type":"bearer","expires_in":3600}`))
+	}))
+	defer server.Close()
+
+	u, _ := url.Parse(server.URL)
+	provider, err := NewPasswordTokenProvider("alice", "secret", u, WithOAuthClient("client-id", "client-secret"))
+	if err != nil {
+		t.Fatalf("NewPasswordTokenProvider() error = %v", err)
+	}
+
+	token, err := provider.Token(t.Context())
+	if err != nil {
+		t.Fatalf("Token() error = %v", err)
+	}
+	if got, want := token, "password-token"; got != want {
+		t.Fatalf("token = %q, want %q", got, want)
+	}
+}
+
+func TestAuthCodeTokenProviderToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.FormValue("grant_type"), "authorization_code"; got != want {
+			t.Fatalf("grant_type = %q, want %q", got, want)
+		}
+		if got, want := r.FormValue("code"), "auth-code"; got != want {
+			t.Fatalf("code = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"auth-code-token","token_type":"bearer","expires_in":3600}`))
+	}))
+	defer server.Close()
+
+	u, _ := url.Parse(server.URL)
+	provider, err := NewAuthCodeTokenProvider("auth-code", u, WithOAuthClient("client-id", ""))
+	if err != nil {
+		t.Fatalf("NewAuthCodeTokenProvider() error = %v", err)
+	}
+
+	token, err := provider.Token(t.Context())
+	if err != nil {
+		t.Fatalf("Token() error = %v", err)
+	}
+	if got, want := token, "auth-code-token"; got != want {
+		t.Fatalf("token = %q, want %q", got, want)
+	}
+}
