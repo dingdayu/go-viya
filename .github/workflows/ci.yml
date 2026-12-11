@@ -33,6 +33,26 @@ jobs:
           version: latest
           args: --config .golangci.yml
 
+  compatibility:
+    name: API Compatibility
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+          cache-dependency-path: go.sum
+
+      - name: Check compatibility
+        run: go run golang.org/x/exp/cmd/gorelease@latest -base=latest
+
   compat:
     name: Go ${{ matrix.go }} compatibility
     runs-on: ubuntu-latest

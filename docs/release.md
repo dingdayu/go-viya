@@ -129,7 +129,8 @@ as a project failure before an initial release.
 
 User-facing migration notes for each release live in
 [`docs/upgrade.md`](upgrade.md). Update that guide in the same pull request as a
-breaking or behavior-changing API change.
+breaking or behavior-changing API change. The v1.x stability promise and
+deprecation window are in [`docs/compatibility.md`](compatibility.md).
 
 - Below `v1.0.0`, `feat` bumps the minor version and `fix` bumps the patch version.
 - From `v1.0.0` on, a breaking change bumps the major version.
