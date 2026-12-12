@@ -49,6 +49,29 @@ This project follows [Semantic Versioning](https://semver.org/).
 * add tests for UploadFile, GetComputeJobsList, GetIdentitiesUsers, GetConfiguration
 * add t.Helper() to test helpers
 
+## [1.1.0](https://github.com/dingdayu/go-viya/compare/v1.0.0...v1.1.0) (2026-12-12)
+
+
+### Features
+
+* add Batch service facade pilot ([#74](https://github.com/dingdayu/go-viya/issues/74)) ([469344b](https://github.com/dingdayu/go-viya/commit/469344b8ae26e53c30d60c5d2a705e8eb556083a))
+* add CAS, Reports, and Models facades ([#77](https://github.com/dingdayu/go-viya/issues/77)) ([822f135](https://github.com/dingdayu/go-viya/commit/822f1357a56ab4fc84d6258fe7a6c8d4cb682b10))
+* add clinical debug and skill installation ([#80](https://github.com/dingdayu/go-viya/issues/80)) ([1f55c31](https://github.com/dingdayu/go-viya/commit/1f55c31ffd2aa2fd8e4e4cd13598dfda9f1ae3bc))
+* add Compute service facade ([#75](https://github.com/dingdayu/go-viya/issues/75)) ([eec501d](https://github.com/dingdayu/go-viya/commit/eec501db6306ab6500bfcdf7e305e753f51205d3))
+* add debug logger option ([#70](https://github.com/dingdayu/go-viya/issues/70)) ([73cb3ea](https://github.com/dingdayu/go-viya/commit/73cb3ea76f14320f292ec71963585cad27d0ec1e))
+* add file, caslib, group, and project lookups ([#73](https://github.com/dingdayu/go-viya/issues/73)) ([41baa84](https://github.com/dingdayu/go-viya/commit/41baa84eca2aefd2adfa1a8286385dc1bf116253))
+* add identity group listing ([#72](https://github.com/dingdayu/go-viya/issues/72)) ([71a03b9](https://github.com/dingdayu/go-viya/commit/71a03b9a90d4f5667958effceef1782cee0a3f5d))
+* add Identity, Files, and JobExecution facades ([#76](https://github.com/dingdayu/go-viya/issues/76)) ([c427de9](https://github.com/dingdayu/go-viya/commit/c427de94f4bee159cfbcaccfacdf88f60e84b2c0))
+* add reports commands and modernize viya-cli ([#78](https://github.com/dingdayu/go-viya/issues/78)) ([8089b9a](https://github.com/dingdayu/go-viya/commit/8089b9a696f7cb5ed0f8371d6cde476f78f305ff))
+* allow a custom HTTP client ([#67](https://github.com/dingdayu/go-viya/issues/67)) ([13cc040](https://github.com/dingdayu/go-viya/commit/13cc0409a37be0de75cf60345d47f015eef73a49))
+* allow a token provider tracer ([#69](https://github.com/dingdayu/go-viya/issues/69)) ([dcbdfd4](https://github.com/dingdayu/go-viya/commit/dcbdfd4d0a7cd5564119360abcb34708ae2b4afc))
+* reuse Compute sessions across CLI runs ([#81](https://github.com/dingdayu/go-viya/issues/81)) ([92f8bee](https://github.com/dingdayu/go-viya/commit/92f8bee2d18cdb02a037593cf08da4bf6475c0a0))
+
+
+### Code Refactoring
+
+* isolate resty behind internal/rest ([#71](https://github.com/dingdayu/go-viya/issues/71)) ([6fb6ca1](https://github.com/dingdayu/go-viya/commit/6fb6ca1fb85f4d5cd8f2b897bd6b3ceb2a98e45f))
+
 ## [1.0.0](https://github.com/dingdayu/go-viya/compare/v0.10.0...v1.0.0) (2026-12-11)
 
 
