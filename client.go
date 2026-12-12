@@ -187,6 +187,12 @@ type Client struct {
 	Batch *BatchService
 	// Compute groups Compute API operations.
 	Compute *ComputeService
+	// Identity groups Identities API operations.
+	Identity *IdentityService
+	// Files groups SAS Viya Files Service operations.
+	Files *FilesService
+	// JobExecution groups Job Execution API operations.
+	JobExecution *JobExecutionService
 }
 
 // New creates a SAS Viya REST client from the supplied options.
@@ -257,6 +263,9 @@ func New(opts ...Option) (*Client, error) {
 	}
 	result.Batch = newBatchService(result)
 	result.Compute = newComputeService(result)
+	result.Identity = newIdentityService(result)
+	result.Files = &FilesService{c: result}
+	result.JobExecution = &JobExecutionService{c: result}
 	return result, nil
 }
 

@@ -1,7 +1,7 @@
 # Service Facade
 
-Status: Batch and Compute are implemented. Other services are planned additive
-work; the flat `Client` API remains fully supported.
+Status: Batch, Compute, Identity, Files, and JobExecution are implemented. CAS,
+Reports, and Models remain; the flat `Client` API is still fully supported.
 
 ## Goal
 
@@ -97,7 +97,7 @@ Planned method names:
 
 1. Batch (implemented in `batch_facade.go`).
 2. Compute (implemented in `compute_facade.go`).
-3. Identity + Files + JobExecution.
+3. Identity + Files + JobExecution (implemented).
 4. CAS + Reports + Models.
 
 Each step is a separate additive pull request. If the total method count grows
