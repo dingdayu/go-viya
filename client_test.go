@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -260,4 +261,47 @@ func TestWithTLSConfig(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.NotNil(t, client)
+}
+
+type countingRoundTripper struct {
+	calls int
+}
+
+func (rt *countingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	rt.calls++
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"items":[]}`)),
+	}, nil
+}
+
+func TestWithHTTPClient(t *testing.T) {
+	t.Parallel()
+
+	rt := &countingRoundTripper{}
+	httpClient := &http.Client{Transport: rt, Timeout: 5 * time.Second}
+	client, err := New(
+		WithBaseURL(&url.URL{Scheme: "https", Host: "viya.example.com"}),
+		WithHTTPClient(httpClient),
+	)
+	require.NoError(t, err)
+	assert.Equal(t, 5*time.Second, client.timeout)
+
+	if _, err := client.GetBatchContexts(t.Context()); err != nil {
+		t.Fatalf("GetBatchContexts() error = %v", err)
+	}
+	assert.Equal(t, 1, rt.calls)
+}
+
+func TestWithTimeoutOverridesHTTPClientTimeout(t *testing.T) {
+	t.Parallel()
+
+	client, err := New(
+		WithBaseURL(&url.URL{Scheme: "https", Host: "viya.example.com"}),
+		WithHTTPClient(&http.Client{Timeout: 5 * time.Second}),
+		WithTimeout(time.Second),
+	)
+	require.NoError(t, err)
+	assert.Equal(t, time.Second, client.timeout)
 }
