@@ -129,10 +129,8 @@ func runDebug(ioStreams cliIO, opts *debugOptions) error {
 	if listingErr != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("get listing: %v", listingErr))
 	}
-	if cfg.IncludeOutput {
-		result.Log = logText
-		result.Listing = listing
-	}
+	result.Log = logText
+	result.Listing = listing
 
 	diagnostics := parseSASDiagnostics(logText, opts.includeNotes)
 	if waitErr != nil {
@@ -154,6 +152,10 @@ func runDebug(ioStreams cliIO, opts *debugOptions) error {
 	if artifactErr != nil {
 		result.OK = false
 		result.Error = artifactErr.Error()
+	}
+	if !cfg.IncludeOutput {
+		result.Log = ""
+		result.Listing = ""
 	}
 
 	output := debugResult{
@@ -213,6 +215,12 @@ func writeDebugOutput(w io.Writer, format string, result debugResult) error {
 	if result.Log != "" {
 		_, _ = fmt.Fprintf(w, "\n%s", result.Log)
 		if !strings.HasSuffix(result.Log, "\n") {
+			_, _ = fmt.Fprintln(w)
+		}
+	}
+	if result.Listing != "" {
+		_, _ = fmt.Fprintf(w, "\n%s", result.Listing)
+		if !strings.HasSuffix(result.Listing, "\n") {
 			_, _ = fmt.Fprintln(w)
 		}
 	}

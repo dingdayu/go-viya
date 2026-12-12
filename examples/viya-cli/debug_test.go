@@ -158,4 +158,33 @@ func TestDebugCommandWritesDiagnosticsAndArtifacts(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(artifactDir, "manifest.json")); err != nil {
 		t.Fatalf("manifest missing: %v", err)
 	}
+
+	artifactDir2 := t.TempDir()
+	stdout2, _, err := executeCLI("debug",
+		"--base-url", server.URL,
+		"--access-token", "test-token",
+		"--artifact-dir", artifactDir2,
+		"--include-output=false",
+		"-o", "json",
+		"--code", "data _null_; run;",
+	)
+	if err != nil {
+		t.Fatalf("executeCLI() without output error = %v, stdout = %s", err, stdout2)
+	}
+	var body2 struct {
+		Log string `json:"log"`
+	}
+	if err := json.Unmarshal([]byte(stdout2), &body2); err != nil {
+		t.Fatalf("decode stdout2: %v", err)
+	}
+	if body2.Log != "" {
+		t.Fatalf("log = %q, want it omitted from output", body2.Log)
+	}
+	logBytes, err := os.ReadFile(filepath.Join(artifactDir2, "log.txt"))
+	if err != nil {
+		t.Fatalf("read artifact log: %v", err)
+	}
+	if !strings.Contains(string(logBytes), "ERROR: bad option") {
+		t.Fatalf("artifact log = %q, want full log", logBytes)
+	}
 }
