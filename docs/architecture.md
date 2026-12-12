@@ -57,6 +57,7 @@ Use higher verification for changes that touch high-risk harness boundaries.
 ## Dependency Boundaries
 
 - Keep the root package focused on the public Go client library.
+- Keep Resty behind `internal/rest`; exported signatures must not use Resty types.
 - Do not make the library depend on example-only workflow code.
 - Preserve the current dependency profile unless a new dependency is justified by
   a narrow API or reliability gain.

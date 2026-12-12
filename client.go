@@ -10,15 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dingdayu/go-viya/internal/rest"
 	"go.opentelemetry.io/otel/trace"
-	resty "resty.dev/v3"
 )
 
-const (
-	defaultTimeout = 2 * time.Minute
-	retryBaseDelay = 100 * time.Millisecond
-	retryMaxDelay  = 2 * time.Second
-)
+const defaultTimeout = 2 * time.Minute
 
 // ParseURL validates a SAS Viya base URL and returns a Client option for it.
 //
@@ -183,10 +179,9 @@ type Client struct {
 	baseURL string
 	timeout time.Duration
 
-	client        *resty.Client
-	tokenProvider TokenProvider
-	tracer        trace.Tracer
-	logger        *slog.Logger
+	rest   *rest.Client
+	tracer trace.Tracer
+	logger *slog.Logger
 }
 
 // New creates a SAS Viya REST client from the supplied options.
@@ -215,96 +210,46 @@ func New(opts ...Option) (*Client, error) {
 		}
 	}
 
-	effectiveTimeout := cfg.timeout
-	if cfg.httpClient != nil && !cfg.timeoutSet {
-		effectiveTimeout = cfg.httpClient.Timeout
+	var tokenFunc func(context.Context) (string, error)
+	if cfg.tokenProvider != nil {
+		provider := cfg.tokenProvider
+		tokenFunc = func(ctx context.Context) (string, error) {
+			token, err := provider.Token(ctx)
+			if err != nil {
+				return "", err
+			}
+			if token == "" {
+				return "", ErrViyaAuthFailed
+			}
+			return token, nil
+		}
 	}
 
-	client := resty.New().
-		SetBaseURL(baseURL.String()).
-		SetTimeout(effectiveTimeout)
-	// Resty skips its context timeout when the caller already set a deadline.
-	// http.Client.Timeout is an additional bound, so the shorter deadline wins.
-	client.Client().Timeout = effectiveTimeout
-	if cfg.tlsConfig != nil {
-		client.SetTLSClientConfig(cfg.tlsConfig)
-	}
-	if cfg.httpClient != nil {
-		httpClient := client.Client()
-		transport := cfg.httpClient.Transport
-		if transport == nil {
-			transport = http.DefaultTransport
-		}
-		httpClient.Transport = transport
-		httpClient.Jar = cfg.httpClient.Jar
-		httpClient.CheckRedirect = cfg.httpClient.CheckRedirect
-	}
-	if cfg.rt != nil {
-		client.SetTransport(cfg.rt)
-	}
-	if len(cfg.headers) > 0 {
-		client.SetHeaders(cfg.headers)
-	}
-	if cfg.userAgent != "" {
-		client.SetHeader("User-Agent", cfg.userAgent)
-	}
-	if cfg.retryCount > 0 {
-		client.SetRetryCount(cfg.retryCount).
-			SetRetryDefaultConditions(true).
-			SetRetryDelayStrategy(retryDelay).
-			AddRetryConditions(retryableStatus)
-	}
+	restClient := rest.New(rest.Config{
+		BaseURL:    baseURL,
+		Timeout:    cfg.timeout,
+		TimeoutSet: cfg.timeoutSet,
+		Transport:  cfg.rt,
+		TLSConfig:  cfg.tlsConfig,
+		HTTPClient: cfg.httpClient,
+		Headers:    cfg.headers,
+		UserAgent:  cfg.userAgent,
+		RetryCount: cfg.retryCount,
+		Token:      tokenFunc,
+		Middleware: cfg.requestMiddleware,
+	})
 
 	operationTracer := tracer
 	if cfg.tracerProvider != nil {
 		operationTracer = cfg.tracerProvider.Tracer("github.com/dingdayu/go-viya")
 	}
-	result := &Client{
-		baseURL:       baseURL.String(),
-		timeout:       effectiveTimeout,
-		client:        client,
-		tokenProvider: cfg.tokenProvider,
-		tracer:        operationTracer,
-		logger:        cfg.logger,
-	}
-
-	switch {
-	case cfg.requestMiddleware != nil:
-		middleware := cfg.requestMiddleware
-		client.SetRequestMiddlewares(
-			resty.MiddlewareRequestCreate,
-			func(_ *resty.Client, r *resty.Request) error {
-				if r.RawRequest == nil {
-					return fmt.Errorf("viya: request middleware requires a built HTTP request")
-				}
-				if err := middleware(r.RawRequest); err != nil {
-					return err
-				}
-				// Resty derives the transport context from Request.Context().
-				// Propagate context values or deadlines added by middleware.
-				r.SetContext(r.RawRequest.Context())
-				return nil
-			},
-		)
-	case cfg.tokenProvider != nil:
-		provider := cfg.tokenProvider
-		client.SetRequestMiddlewares(
-			func(_ *resty.Client, r *resty.Request) error {
-				token, err := provider.Token(r.Context())
-				if err != nil {
-					return err
-				}
-				if token == "" {
-					return ErrViyaAuthFailed
-				}
-				r.SetAuthScheme("Bearer").SetAuthToken(token)
-				return nil
-			},
-			resty.MiddlewareRequestCreate,
-		)
-	}
-
-	return result, nil
+	return &Client{
+		baseURL: baseURL.String(),
+		timeout: restClient.Timeout(),
+		rest:    restClient,
+		tracer:  operationTracer,
+		logger:  cfg.logger,
+	}, nil
 }
 
 // NewClient creates a SAS Viya REST client bound to baseURL.
@@ -324,15 +269,10 @@ func NewClient(_ context.Context, opts ...Option) *Client {
 // Close is optional for short-lived programs. Long-lived services should call
 // it when the client is no longer used.
 func (c *Client) Close() error {
-	if c == nil || c.client == nil {
+	if c == nil || c.rest == nil {
 		return nil
 	}
-	// Resty v3 Close releases its own resources but does not close idle
-	// connections. Do both so retired clients release their sockets.
-	if httpClient := c.client.Client(); httpClient != nil {
-		httpClient.CloseIdleConnections()
-	}
-	return c.client.Close()
+	return c.rest.Close()
 }
 
 func normalizeBaseURL(u *url.URL) (*url.URL, error) {
@@ -358,45 +298,6 @@ func normalizeBaseURL(u *url.URL) (*url.URL, error) {
 	normalized.Path = strings.TrimRight(normalized.Path, "/")
 	normalized.RawPath = strings.TrimRight(normalized.RawPath, "/")
 	return &normalized, nil
-}
-
-// retryDelay honors Retry-After for every retryable response, not only the
-// statuses Resty handles internally, and otherwise uses capped exponential
-// backoff.
-func retryDelay(res *resty.Response, _ error) (time.Duration, error) {
-	if res != nil {
-		if delay := parseRetryAfter(res.Header().Get("Retry-After")); delay > 0 {
-			return delay, nil
-		}
-	}
-
-	attempt := 1
-	if res != nil && res.Request != nil && res.Request.Attempt > 1 {
-		attempt = res.Request.Attempt
-	}
-	delay := retryBaseDelay
-	for i := 1; i < attempt && delay < retryMaxDelay; i++ {
-		delay *= 2
-	}
-	if delay > retryMaxDelay {
-		delay = retryMaxDelay
-	}
-	return delay, nil
-}
-
-func retryableStatus(res *resty.Response, _ error) bool {
-	if res == nil {
-		return false
-	}
-	switch res.StatusCode() {
-	case http.StatusTooManyRequests,
-		http.StatusBadGateway,
-		http.StatusServiceUnavailable,
-		http.StatusGatewayTimeout:
-		return true
-	default:
-		return false
-	}
 }
 
 // TokenURL returns the SAS Logon OAuth2 token endpoint for the client's base URL.

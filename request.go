@@ -4,16 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/dingdayu/go-viya/internal/rest"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	resty "resty.dev/v3"
 )
-
-const contentTypeJSON = "application/json"
 
 // RequestOption configures a single API request.
 type RequestOption func(*requestOptions)
@@ -50,47 +49,47 @@ type apiCall struct {
 	ifMatch     string
 	headers     map[string]string
 	query       map[string]string
-	prepare     func(*resty.Request)
+	multipart   *multipartUpload
 	rawBody     bool
+}
+
+type multipartUpload struct {
+	fields      map[string]string
+	field       string
+	fileName    string
+	contentType string
+	reader      io.Reader
 }
 
 // do executes an API call and applies the shared request behavior: media type
 // negotiation, status handling, structured errors, and OpenTelemetry spans.
-func (c *Client) do(ctx context.Context, operation string, in apiCall) (*resty.Response, error) {
+func (c *Client) do(ctx context.Context, operation string, in apiCall) (*rest.Response, error) {
 	ctx, span := c.tracer.Start(ctx, operation)
 	defer span.End()
 
-	req := c.client.R().SetContext(ctx)
-	if in.accept != "" {
-		req.SetHeader("Accept", in.accept)
+	req := rest.Request{
+		Method:      in.method,
+		Path:        in.path,
+		Accept:      in.accept,
+		ContentType: in.contentType,
+		IfMatch:     in.ifMatch,
+		Body:        in.body,
+		Result:      in.result,
+		Headers:     in.headers,
+		Query:       in.query,
+		RawBody:     in.rawBody,
 	}
-	if in.result != nil {
-		req.SetResult(in.result)
-	}
-	if in.body != nil {
-		contentType := in.contentType
-		if contentType == "" {
-			contentType = contentTypeJSON
+	if in.multipart != nil {
+		req.Multipart = &rest.Multipart{
+			Fields:      in.multipart.fields,
+			Field:       in.multipart.field,
+			FileName:    in.multipart.fileName,
+			ContentType: in.multipart.contentType,
+			Reader:      in.multipart.reader,
 		}
-		req.SetContentType(contentType).SetBody(in.body)
-	}
-	if in.ifMatch != "" {
-		req.SetHeader("If-Match", in.ifMatch)
-	}
-	for key, value := range in.headers {
-		req.SetHeader(key, value)
-	}
-	for key, value := range in.query {
-		req.SetQueryParam(key, value)
-	}
-	if in.prepare != nil {
-		in.prepare(req)
-	}
-	if in.rawBody {
-		req.SetResponseDoNotParse(true)
 	}
 
-	resp, err := req.Execute(in.method, in.path)
+	resp, err := c.rest.Do(ctx, req)
 	if err != nil {
 		safeErr := transportSpanError(operation, err)
 		span.RecordError(safeErr)
