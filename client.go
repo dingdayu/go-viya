@@ -193,6 +193,12 @@ type Client struct {
 	Files *FilesService
 	// JobExecution groups Job Execution API operations.
 	JobExecution *JobExecutionService
+	// CAS groups CAS Management API operations.
+	CAS *CASService
+	// Reports groups Visual Analytics report operations.
+	Reports *ReportsService
+	// Models groups model management operations.
+	Models *ModelsService
 }
 
 // New creates a SAS Viya REST client from the supplied options.
@@ -266,6 +272,9 @@ func New(opts ...Option) (*Client, error) {
 	result.Identity = newIdentityService(result)
 	result.Files = &FilesService{c: result}
 	result.JobExecution = &JobExecutionService{c: result}
+	result.CAS = newCASService(result)
+	result.Reports = &ReportsService{c: result}
+	result.Models = newModelsService(result)
 	return result, nil
 }
 
