@@ -122,3 +122,75 @@ if err != nil {
 
 final, err := client.Batch.Jobs.Wait(ctx, job.ID, 2*time.Second)
 ```
+
+## More examples
+
+### Compute
+
+```go
+session, err := client.Compute.Sessions.Create(ctx, contextID, viya.CreateComputeSessionRequest{
+    Name: "adhoc",
+})
+if err != nil {
+    return err
+}
+defer client.Compute.Sessions.Delete(ctx, session.ID)
+
+job, err := client.Compute.Jobs.Create(ctx, session.ID, viya.CreateComputeJobRequest{
+    Code: []string{"proc print data=sashelp.class; run;"},
+})
+if err != nil {
+    return err
+}
+
+final, err := client.Compute.Jobs.Wait(ctx, session.ID, job.ID, 2*time.Second)
+if err != nil {
+    return err
+}
+log, err := client.Compute.Jobs.LogText(ctx, session.ID, job.ID)
+```
+
+### CAS
+
+```go
+servers, err := client.CAS.Servers.List(ctx, viya.ListOptions{Limit: 20})
+libs, err := client.CAS.Libs.List(ctx, serverID, viya.ListOptions{Limit: 50})
+tables, err := client.CAS.Tables.List(ctx, serverID, "Public", viya.ListOptions{Limit: 50})
+rows, err := client.CAS.Tables.Rows(ctx, serverID, "Public", "CLASS", viya.ListOptions{Limit: 10})
+```
+
+### Files
+
+```go
+file, err := client.Files.Upload(ctx, "program.sas", "text/plain", content)
+if err != nil {
+    return err
+}
+
+var out bytes.Buffer
+if err := client.Files.DownloadTo(ctx, file.ID, &out); err != nil {
+    return err
+}
+
+reader, err := client.Files.Open(ctx, file.ID)
+if err != nil {
+    return err
+}
+defer reader.Close()
+```
+
+### Identity and Models
+
+```go
+groups, err := client.Identity.Groups.List(ctx, viya.ListOptions{Limit: 20})
+group, err := client.Identity.Groups.Get(ctx, groupID)
+
+project, err := client.Models.Projects.Get(ctx, projectID)
+score, err := client.Models.Modules.Score(ctx, moduleID, stepID, viya.ScoreDataRequest{
+    Inputs: []viya.ScoreInput{{Name: "age", Value: 42}},
+})
+```
+
+Every facade method has a flat equivalent. For example,
+`client.Compute.Jobs.Get` calls `client.GetComputeJobInfo`, and
+`client.Files.Open` calls `client.OpenFile`.
