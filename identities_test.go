@@ -163,3 +163,30 @@ func TestGetIdentitiesGroups(t *testing.T) {
 		t.Fatalf("ProviderID = %q, want %q", got, want)
 	}
 }
+
+func TestGetIdentityGroup(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/identities/groups/group-1"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"group-1","name":"Admins"}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	group, err := client.GetIdentityGroup(t.Context(), "group-1")
+	if err != nil {
+		t.Fatalf("GetIdentityGroup() error = %v", err)
+	}
+	if got, want := group.Name, "Admins"; got != want {
+		t.Fatalf("Name = %q, want %q", got, want)
+	}
+}

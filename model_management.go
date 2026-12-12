@@ -140,6 +140,25 @@ func (c *Client) GetMLProjects(ctx context.Context, opts ListOptions) (resp MLPr
 	return resp, err
 }
 
+// GetMLProject returns one AutoML pipeline automation project.
+func (c *Client) GetMLProject(ctx context.Context, projectID string) (resp MLProject, err error) {
+	if err := requireNonEmpty("projectID", projectID); err != nil {
+		return resp, err
+	}
+
+	httpResp, err := c.do(ctx, "GetMLProject", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/mlPipelineAutomation/projects/%s", projectID),
+		accept: AcceptMLProject,
+		result: &resp,
+	})
+	if err != nil {
+		return resp, err
+	}
+	resp.ETag = httpResp.Header().Get("ETag")
+	return resp, nil
+}
+
 // CreateMLProject creates a new AutoML project.
 func (c *Client) CreateMLProject(ctx context.Context, req CreateMLProjectRequest) (resp MLProject, err error) {
 	if err := requireNonEmpty("Name", req.Name); err != nil {

@@ -81,6 +81,21 @@ func (c *Client) GetIdentitiesGroups(ctx context.Context, opts ...ListOptions) (
 	return identitiesGroupResp, err
 }
 
+// GetIdentityGroup returns one SAS Viya identity group.
+func (c *Client) GetIdentityGroup(ctx context.Context, groupID string) (resp IdentityGroup, err error) {
+	if err := requireNonEmpty("groupID", groupID); err != nil {
+		return resp, err
+	}
+
+	_, err = c.do(ctx, "GetIdentityGroup", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/identities/groups/%s", groupID),
+		accept: AcceptJSONError,
+		result: &resp,
+	})
+	return resp, err
+}
+
 // NOTE: The following identities helpers are not verified against a live SAS Viya deployment.
 // LDAP group-based access control is recommended over manual objectFilter management
 // since the provider has already switched to group-based configuration.

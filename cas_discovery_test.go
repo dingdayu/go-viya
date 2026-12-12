@@ -193,3 +193,30 @@ func TestGetCASTableInfo(t *testing.T) {
 		t.Fatalf("RowCount = %d, want %d", got, want)
 	}
 }
+
+func TestGetCASLibInfo(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/casManagement/servers/server-1/caslibs/Public"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name":"Public","type":"path"}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	lib, err := client.GetCASLibInfo(t.Context(), "server-1", "Public")
+	if err != nil {
+		t.Fatalf("GetCASLibInfo() error = %v", err)
+	}
+	if got, want := lib.Name, "Public"; got != want {
+		t.Fatalf("Name = %q, want %q", got, want)
+	}
+}
