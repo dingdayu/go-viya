@@ -54,6 +54,14 @@ Use higher verification for changes that touch high-risk harness boundaries.
   output for automation, and document parsing expectations in the relevant
   `SKILLS.md` or README.
 
+## API Grouping
+
+The root package stays flat: one `Client` with operation methods, grouped by
+file and service prefix. A go-github-style service facade (`client.Batch.Jobs`)
+would duplicate most of the existing surface and can be added additively later
+without breaking callers. Revisit the decision if the method count grows past
+roughly 150 or if consumers need per-service imports.
+
 ## Dependency Boundaries
 
 - Keep the root package focused on the public Go client library.

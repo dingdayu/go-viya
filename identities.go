@@ -51,6 +51,36 @@ func (c *Client) GetIdentitiesUsers(ctx context.Context, opts ...ListOptions) (i
 	return identitiesUserResp, err
 }
 
+// IdentityGroup describes a group entry returned by the SAS Viya Identities API.
+type IdentityGroup struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ProviderID  string `json:"providerId"`
+	Type        string `json:"type"`
+	Description string `json:"description"`
+	State       string `json:"state"`
+}
+
+// IdentityGroupsResponse is a collection of SAS Viya identity groups.
+type IdentityGroupsResponse = ListResponse[IdentityGroup]
+
+// GetIdentitiesGroups returns up to 100 SAS Viya identity groups.
+func (c *Client) GetIdentitiesGroups(ctx context.Context, opts ...ListOptions) (identitiesGroupResp IdentityGroupsResponse, err error) {
+	options := firstListOptions(opts)
+	if options.Limit <= 0 {
+		options.Limit = 100
+	}
+
+	_, err = c.do(ctx, "GetIdentitiesGroups", apiCall{
+		method: http.MethodGet,
+		path:   "/identities/groups",
+		accept: AcceptCollection,
+		query:  listQuery(options),
+		result: &identitiesGroupResp,
+	})
+	return identitiesGroupResp, err
+}
+
 // NOTE: The following identities helpers are not verified against a live SAS Viya deployment.
 // LDAP group-based access control is recommended over manual objectFilter management
 // since the provider has already switched to group-based configuration.
