@@ -56,11 +56,15 @@ Use higher verification for changes that touch high-risk harness boundaries.
 
 ## API Grouping
 
-The root package stays flat: one `Client` with operation methods, grouped by
-file and service prefix. A go-github-style service facade (`client.Batch.Jobs`)
-would duplicate most of the existing surface and can be added additively later
-without breaking callers. Revisit the decision if the method count grows past
-roughly 150 or if consumers need per-service imports.
+The root package remains the source of truth: one `Client` with operation
+methods, grouped by file and service prefix. An additive go-github-style facade
+is being rolled out one service at a time. `client.Batch` is the pilot; the
+target shape, naming rules, and rollout plan are in
+[`docs/service-facade.md`](service-facade.md). Facade methods must only delegate
+to flat methods and must not change behavior.
+
+Revisit the root-package boundary if the method count grows past roughly 150 or
+if consumers need per-service imports.
 
 ## Dependency Boundaries
 
