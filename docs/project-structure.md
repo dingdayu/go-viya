@@ -28,9 +28,8 @@ coverage.
 - `batch_*.go`, `compute_*.go`, `cas_*.go`, `files.go`, `job_execution.go`,
   `reports.go`, `model_management.go`: focused service helpers.
 - `page.go`, `wait.go`: pagination and waiter helpers.
-- `batch_facade.go`, `compute_facade.go`, `identity_facade.go`,
-  `files_facade.go`, `job_execution_facade.go`: additive service-facade groups;
-  see [`service-facade.md`](service-facade.md).
+- `*_facade.go`: additive service-facade groups; see
+  [`service-facade.md`](service-facade.md).
 - `internal/rest`: the only package that imports Resty; it owns HTTP
   construction, execution, retries, and request middleware.
 - `examples/`: runnable examples and agent-facing CLI workflows.
