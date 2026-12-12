@@ -219,9 +219,11 @@ func New(opts ...Option) (*Client, error) {
 	}
 	if cfg.httpClient != nil {
 		httpClient := client.Client()
-		if cfg.httpClient.Transport != nil {
-			httpClient.Transport = cfg.httpClient.Transport
+		transport := cfg.httpClient.Transport
+		if transport == nil {
+			transport = http.DefaultTransport
 		}
+		httpClient.Transport = transport
 		httpClient.Jar = cfg.httpClient.Jar
 		httpClient.CheckRedirect = cfg.httpClient.CheckRedirect
 	}

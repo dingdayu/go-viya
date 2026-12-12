@@ -305,3 +305,16 @@ func TestWithTimeoutOverridesHTTPClientTimeout(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, time.Second, client.timeout)
 }
+
+func TestWithHTTPClientUsesDefaultTransportWhenNil(t *testing.T) {
+	t.Parallel()
+
+	client, err := New(
+		WithBaseURL(&url.URL{Scheme: "https", Host: "viya.example.com"}),
+		WithHTTPClient(&http.Client{}),
+	)
+	require.NoError(t, err)
+	if got := client.client.Client().Transport; got != http.DefaultTransport {
+		t.Fatalf("Transport = %T, want http.DefaultTransport", got)
+	}
+}
