@@ -5,8 +5,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-
-	resty "resty.dev/v3"
 )
 
 // SAS Viya CAS Management API reference:
@@ -49,12 +47,16 @@ func (c *Client) UploadCSVToCASTableFromReader(ctx context.Context, serverID str
 		method: http.MethodPost,
 		path:   c.apiPath("/casManagement/servers/%s/caslibs/%s/tables", serverID, caslibName),
 		accept: AcceptJSONError,
-		prepare: func(req *resty.Request) {
-			req.SetMultipartFormData(map[string]string{
+		multipart: &multipartUpload{
+			fields: map[string]string{
 				"tableName":         tableName,
 				"format":            "csv",
 				"containsHeaderRow": "true",
-			}).SetMultipartField("file", "data.csv", "text/csv", r)
+			},
+			field:       "file",
+			fileName:    "data.csv",
+			contentType: "text/csv",
+			reader:      r,
 		},
 		result: &resp,
 	})

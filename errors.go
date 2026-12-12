@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	resty "resty.dev/v3"
+	"github.com/dingdayu/go-viya/internal/rest"
 )
 
 const maxErrorBodyBytes = 4096
@@ -113,7 +113,7 @@ func statusCodeIs(err error, code int) bool {
 	return ok && apiErr.StatusCode == code
 }
 
-func newAPIError(operation string, resp *resty.Response) *APIError {
+func newAPIError(operation string, resp *rest.Response) *APIError {
 	if resp == nil {
 		return &APIError{Operation: operation}
 	}

@@ -100,12 +100,8 @@ func TestNewClientSetsBearerAuthorizationHeader(t *testing.T) {
 	}
 	client := NewClient(t.Context(), WithBaseURL(u), WithTokenProvider(staticTokenProvider("token-value")))
 
-	resp, err := client.client.R().SetContext(t.Context()).Get("/")
-	if err != nil {
-		t.Fatalf("GET error = %v", err)
-	}
-	if resp.StatusCode() != http.StatusNoContent {
-		t.Fatalf("status = %d, want %d", resp.StatusCode(), http.StatusNoContent)
+	if _, err := client.GetBatchContexts(t.Context()); err != nil {
+		t.Fatalf("GetBatchContexts() error = %v", err)
 	}
 }
 
@@ -316,7 +312,7 @@ func TestWithHTTPClientUsesDefaultTransportWhenNil(t *testing.T) {
 		WithHTTPClient(&http.Client{}),
 	)
 	require.NoError(t, err)
-	if got := client.client.Client().Transport; got != http.DefaultTransport {
+	if got := client.rest.Transport(); got != http.DefaultTransport {
 		t.Fatalf("Transport = %T, want http.DefaultTransport", got)
 	}
 }
