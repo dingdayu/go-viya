@@ -25,7 +25,7 @@ This repository is intentionally narrow in scope: it is not a generated client f
 - Client construction: `New`, `ParseURL`, `WithBaseURL`, `WithTokenProvider`, `WithRequestMiddleware`, `WithRoundTripper`, `WithHTTPClient`, `WithTLSConfig`, `WithHeaders`, `WithUserAgent`, `WithTracerProvider`, `WithTimeout`, `WithRetry`, `Close`
 - Deprecated: `NewClient` (panics on invalid options; use `New`)
 - Default client helpers: `SetDefaultClient`, `GetDefaultClient`, `MustGetDefaultClient`
-- Authentication: `TokenProvider`, `NewClientCredentialsTokenProvider`, `NewPasswordTokenProvider`, `NewAuthCodeTokenProvider`, `WithOAuthClient`, `WithOAuthClientProvider`
+- Authentication: `TokenProvider`, `NewClientCredentialsTokenProvider`, `NewPasswordTokenProvider`, `NewAuthCodeTokenProvider`, `WithOAuthClient`, `WithOAuthClientProvider`, `WithTokenTracerProvider`
 - Auth failure sentinel: `ErrViyaAuthFailed`
 - Error handling: `APIError`, `AsAPIError`, `IsNotFound`, `IsConflict`, `IsUnauthorized`, `IsForbidden`, `IsRateLimited`, `IsServerError`, `ErrUnsafeLink`
 - Collections and waiting: `ListOptions`, `ListAll`, `WaitBatchJobCompleted`, `WaitComputeJobCompleted`

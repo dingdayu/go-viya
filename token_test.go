@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/trace/noop"
 	"golang.org/x/oauth2"
 )
 
@@ -371,6 +372,33 @@ func TestAuthCodeTokenProviderToken(t *testing.T) {
 		t.Fatalf("Token() error = %v", err)
 	}
 	if got, want := token, "auth-code-token"; got != want {
+		t.Fatalf("token = %q, want %q", got, want)
+	}
+}
+
+func TestTokenProviderWithTracerProvider(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"traced-token","token_type":"bearer","expires_in":3600}`))
+	}))
+	defer server.Close()
+
+	u, _ := url.Parse(server.URL)
+	provider, err := NewClientCredentialsTokenProvider(
+		"client-id",
+		"client-secret",
+		u,
+		WithTokenTracerProvider(noop.NewTracerProvider()),
+	)
+	if err != nil {
+		t.Fatalf("NewClientCredentialsTokenProvider() error = %v", err)
+	}
+
+	token, err := provider.Token(t.Context())
+	if err != nil {
+		t.Fatalf("Token() error = %v", err)
+	}
+	if got, want := token, "traced-token"; got != want {
 		t.Fatalf("token = %q, want %q", got, want)
 	}
 }
