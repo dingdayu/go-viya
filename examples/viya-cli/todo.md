@@ -38,5 +38,7 @@ Goals and constraints for remaining sas-mcp-server replacement work.
 - Provide an agent skill guide that uses `viya-cli` instead of an MCP service.
 - List Visual Analytics reports, get report metadata/definition, and create report image jobs through root `viya` package (`reports.go`).
 - List and inspect Visual Analytics reports through `viya-cli reports list|get`.
+- Debug SAS programs with structured diagnostics and auditable artifacts through `viya-cli debug`.
+- Install the bundled `clinical-stats` agent skill through `viya-cli skills install`.
 - List AutoML projects, create/run AutoML projects, list registered models, list MAS modules, and score MAS module steps through root `viya` package (`models.go`).
 - Document prompt workflows (debug log, dataset exploration, data quality, statistical analysis, code optimization, macro building, report generation) as agent skills in `SKILLS.md`.

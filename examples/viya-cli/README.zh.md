@@ -89,7 +89,32 @@ viya-cli run --file ./program.sas --keep-session
 
 命令在失败时以非零状态退出。默认输出控制台友好的文本。当代理或脚本需要完整的机器可读结果时，使用 `-o json`，包括 Compute 上下文、会话、作业、最终状态、条件代码、日志文本和列表文本。
 
-发现 CAS 服务器、casiibs、表、列和示例行：
+调试 SAS 代码并生成可审计产物：
+
+```bash
+viya-cli debug --file ./program.sas -o json
+viya-cli debug --file ./program.sas --artifact-dir ./artifacts/run-001 -o json
+viya-cli debug --code "proc print data=sashelp.class(obs=5); run;" --include-notes
+```
+
+`debug` 返回 ERROR/WARNING 诊断（可选 NOTE）以及 log/listing。使用
+`--artifact-dir` 会写入 `program.sas`、`log.txt`、`listing.txt`、
+`result.json` 和 `manifest.json`；manifest 记录 SHA-256、context/session/job
+ID、状态、condition code 和诊断数量。`--fail-on-warning` 会在仅有 warning 时失败。
+
+安装或查看内置 agent skill：
+
+```bash
+viya-cli skills list
+viya-cli skills install --dir ./skills
+viya-cli skills install --dir ~/.config/opencode/skills
+viya-cli skills install --dir .claude/skills
+```
+
+`clinical-stats` skill 记录了 debug/artifact 工作流、安全规则，以及常见的
+SDTM/ADaM/TLF 任务。
+
+发现 CAS 服务器、caslibs、表、列和示例行：
 
 ```bash
 viya-cli cas servers

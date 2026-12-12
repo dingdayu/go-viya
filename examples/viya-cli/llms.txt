@@ -25,6 +25,19 @@ Directory: examples/viya-cli
 - Each workflow run creates one Compute session. Each work item creates one Compute job in that session.
 - File-backed work items also inject `_SASPROGRAMFILE` and `_SASPROGRAMDIR` so SAS code can compute relative paths the same way as the SAS VS Code extension.
 
+## Debug and artifacts
+
+- `viya-cli debug --file program.sas -o json` returns `diagnostics`, `log`, `listing`, `state`, and `jobConditionCode`.
+- `--artifact-dir` writes `program.sas`, `log.txt`, `listing.txt`, `result.json`, and `manifest.json`.
+- `manifest.json` records SHA-256 hashes and context/session/job IDs for traceability.
+- `--fail-on-warning` fails a clean-log gate.
+
+## Agent skills
+
+- List: `viya-cli skills list`
+- Install: `viya-cli skills install --dir <skills-dir>`
+- The bundled `clinical-stats` skill covers clinical/regulatory safety, SDTM/ADaM/TLF work, and the debug/artifact loop.
+
 ## Output contract
 
 - Text is for humans.

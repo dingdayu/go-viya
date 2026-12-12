@@ -27,11 +27,13 @@ It reads configuration from flags, environment variables, and
 	cmd.SetOut(ioStreams.stdout)
 	cmd.SetErr(ioStreams.stderr)
 	cmd.AddCommand(newRunCommand(ioStreams))
+	cmd.AddCommand(newDebugCommand(ioStreams))
 	cmd.AddCommand(newCASCommand(ioStreams))
 	cmd.AddCommand(newDataCommand(ioStreams))
 	cmd.AddCommand(newFilesCommand(ioStreams))
 	cmd.AddCommand(newJobsCommand(ioStreams))
 	cmd.AddCommand(newReportsCommand(ioStreams))
+	cmd.AddCommand(newSkillsCommand(ioStreams))
 	cmd.AddCommand(newWorkflowCommand(ioStreams))
 	return cmd
 }
