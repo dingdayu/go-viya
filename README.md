@@ -247,7 +247,7 @@ Current implemented areas include:
   - Upload CSV data into CAS tables.
   - Promote CAS tables to global scope.
 - Files:
-  - List, upload, and download SAS Viya Files Service files.
+  - List, inspect, upload, stream, and download SAS Viya Files Service files.
 - Job Execution:
   - Submit SAS code as an asynchronous Job Execution job.
   - List, inspect, cancel, and retrieve logs for Job Execution jobs.

@@ -318,3 +318,34 @@ func TestScoreDataRejectsEmptyIDs(t *testing.T) {
 		t.Fatal("expected error for empty stepID")
 	}
 }
+
+func TestGetMLProject(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/mlPipelineAutomation/projects/project-1"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", `"project-etag"`)
+		_, _ = w.Write([]byte(`{"id":"project-1","name":"Churn"}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	project, err := client.GetMLProject(t.Context(), "project-1")
+	if err != nil {
+		t.Fatalf("GetMLProject() error = %v", err)
+	}
+	if got, want := project.Name, "Churn"; got != want {
+		t.Fatalf("Name = %q, want %q", got, want)
+	}
+	if got, want := project.ETag, `"project-etag"`; got != want {
+		t.Fatalf("ETag = %q, want %q", got, want)
+	}
+}

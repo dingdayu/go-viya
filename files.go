@@ -51,6 +51,21 @@ func (c *Client) GetFiles(ctx context.Context, opts FileListOptions) (resp ViyaF
 	return resp, err
 }
 
+// GetFileInfo returns metadata for one file in the SAS Viya Files Service.
+func (c *Client) GetFileInfo(ctx context.Context, fileID string) (resp ViyaFile, err error) {
+	if err := requireNonEmpty("fileID", fileID); err != nil {
+		return resp, err
+	}
+
+	_, err = c.do(ctx, "GetFileInfo", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/files/files/%s", fileID),
+		accept: AcceptJSONError,
+		result: &resp,
+	})
+	return resp, err
+}
+
 // UploadFile uploads content to the SAS Viya Files Service.
 func (c *Client) UploadFile(ctx context.Context, fileName string, contentType string, content []byte) (resp ViyaFile, err error) {
 	return c.UploadFileFromReader(ctx, fileName, contentType, bytes.NewReader(content))

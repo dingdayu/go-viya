@@ -102,6 +102,24 @@ func (c *Client) GetCASLibs(ctx context.Context, serverID string, opts ListOptio
 	return resp, err
 }
 
+// GetCASLibInfo returns metadata for one CAS library.
+func (c *Client) GetCASLibInfo(ctx context.Context, serverID string, caslibName string) (resp CASLib, err error) {
+	if err := requireNonEmpty("serverID", serverID); err != nil {
+		return resp, err
+	}
+	if err := requireNonEmpty("caslibName", caslibName); err != nil {
+		return resp, err
+	}
+
+	_, err = c.do(ctx, "GetCASLibInfo", apiCall{
+		method: http.MethodGet,
+		path:   c.apiPath("/casManagement/servers/%s/caslibs/%s", serverID, caslibName),
+		accept: AcceptJSONError,
+		result: &resp,
+	})
+	return resp, err
+}
+
 // GetCASTables returns tables in a CAS library.
 func (c *Client) GetCASTables(ctx context.Context, serverID string, caslibName string, opts ListOptions) (resp CASTablesResponse, err error) {
 	if err := requireNonEmpty("serverID", serverID); err != nil {

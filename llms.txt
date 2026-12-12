@@ -38,8 +38,8 @@ This repository is intentionally narrow in scope: it is not a generated client f
 - Configuration: read configuration definitions
 - Batch: contexts, file sets, files, jobs, reusable batch servers, job logs and state
 - Compute: contexts, sessions, jobs, output, logs
-- CAS: discover servers/caslibs/tables/columns, load and unload tables, upload CSV data, promote tables
-- Files: list, upload, and download Viya Files Service files
+- CAS: discover servers/caslibs/tables/columns, inspect a caslib, load and unload tables, upload CSV data, promote tables
+- Files: list, inspect, upload, stream, and download Viya Files Service files
 - Job Execution: submit SAS code, inspect jobs, cancel jobs, retrieve logs
 - Observability: OpenTelemetry spans for outbound token requests and client operations
 
