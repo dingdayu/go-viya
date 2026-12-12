@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -55,6 +56,7 @@ type clientOptions struct {
 	tracerProvider    trace.TracerProvider
 	httpClient        *http.Client
 	timeoutSet        bool
+	logger            *slog.Logger
 }
 
 // WithRoundTripper configures the HTTP transport used by the underlying Resty client.
@@ -163,6 +165,15 @@ func WithTracerProvider(provider trace.TracerProvider) Option {
 	}
 }
 
+// WithLogger enables debug logging for failed operations. Logs contain the
+// operation, HTTP status, and SAS error code, but never response bodies,
+// tokens, or request URLs.
+func WithLogger(logger *slog.Logger) Option {
+	return func(o *clientOptions) {
+		o.logger = logger
+	}
+}
+
 // Client is a small SAS Viya REST API client.
 //
 // New clients should be constructed with New and a SAS Viya base URL, for
@@ -175,6 +186,7 @@ type Client struct {
 	client        *resty.Client
 	tokenProvider TokenProvider
 	tracer        trace.Tracer
+	logger        *slog.Logger
 }
 
 // New creates a SAS Viya REST client from the supplied options.
@@ -253,6 +265,7 @@ func New(opts ...Option) (*Client, error) {
 		client:        client,
 		tokenProvider: cfg.tokenProvider,
 		tracer:        operationTracer,
+		logger:        cfg.logger,
 	}
 
 	switch {
