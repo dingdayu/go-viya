@@ -22,7 +22,7 @@ This repository is intentionally narrow in scope: it is not a generated client f
 
 ## Core entry points
 
-- Client construction: `New`, `ParseURL`, `WithBaseURL`, `WithTokenProvider`, `WithRequestMiddleware`, `WithRoundTripper`, `WithHTTPClient`, `WithTLSConfig`, `WithHeaders`, `WithUserAgent`, `WithTracerProvider`, `WithTimeout`, `WithRetry`, `Close`
+- Client construction: `New`, `ParseURL`, `WithBaseURL`, `WithTokenProvider`, `WithRequestMiddleware`, `WithRoundTripper`, `WithHTTPClient`, `WithTLSConfig`, `WithHeaders`, `WithUserAgent`, `WithTracerProvider`, `WithLogger`, `WithTimeout`, `WithRetry`, `Close`
 - Deprecated: `NewClient` (panics on invalid options; use `New`)
 - Default client helpers: `SetDefaultClient`, `GetDefaultClient`, `MustGetDefaultClient`
 - Authentication: `TokenProvider`, `NewClientCredentialsTokenProvider`, `NewPasswordTokenProvider`, `NewAuthCodeTokenProvider`, `WithOAuthClient`, `WithOAuthClientProvider`, `WithTokenTracerProvider`

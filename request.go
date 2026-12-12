@@ -92,8 +92,15 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*resty.R
 
 	resp, err := req.Execute(in.method, in.path)
 	if err != nil {
-		span.RecordError(transportSpanError(operation, err))
+		safeErr := transportSpanError(operation, err)
+		span.RecordError(safeErr)
 		span.SetStatus(codes.Error, operation)
+		if c.logger != nil {
+			c.logger.DebugContext(ctx, "viya request failed",
+				"operation", operation,
+				"error", safeErr.Error(),
+			)
+		}
 		return nil, fmt.Errorf("viya: %s: %w", operation, err)
 	}
 
@@ -107,6 +114,16 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*resty.R
 		apiErr := newAPIError(operation, resp)
 		span.RecordError(apiErr.spanError())
 		span.SetStatus(codes.Error, apiErr.Summary())
+		if c.logger != nil {
+			attrs := []any{"operation", operation, "status", apiErr.StatusCode}
+			if apiErr.Code != "" {
+				attrs = append(attrs, "code", apiErr.Code)
+			}
+			if apiErr.RequestID != "" {
+				attrs = append(attrs, "request_id", apiErr.RequestID)
+			}
+			c.logger.DebugContext(ctx, "viya request failed", attrs...)
+		}
 		return resp, apiErr
 	}
 

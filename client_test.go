@@ -1,10 +1,12 @@
 package viya
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -316,5 +318,38 @@ func TestWithHTTPClientUsesDefaultTransportWhenNil(t *testing.T) {
 	require.NoError(t, err)
 	if got := client.client.Client().Transport; got != http.DefaultTransport {
 		t.Fatalf("Transport = %T, want http.DefaultTransport", got)
+	}
+}
+
+func TestWithLoggerLogsSanitizedFailure(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", AcceptSASError)
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"message":"internal details","error":{"code":"serverError"}}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	client, err := New(WithBaseURL(u), WithLogger(logger))
+	require.NoError(t, err)
+
+	if _, err := client.GetBatchContexts(t.Context()); err == nil {
+		t.Fatal("GetBatchContexts() error = nil, want API error")
+	}
+
+	output := logs.String()
+	for _, want := range []string{"operation=GetBatchContexts", "status=500", "code=serverError"} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("logs = %q, want %q", output, want)
+		}
+	}
+	if strings.Contains(output, "internal details") {
+		t.Fatalf("logs contain response body: %q", output)
 	}
 }
