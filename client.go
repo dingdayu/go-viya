@@ -53,6 +53,8 @@ type clientOptions struct {
 	headers           map[string]string
 	userAgent         string
 	tracerProvider    trace.TracerProvider
+	httpClient        *http.Client
+	timeoutSet        bool
 }
 
 // WithRoundTripper configures the HTTP transport used by the underlying Resty client.
@@ -71,6 +73,15 @@ func WithTLSConfig(cfg *tls.Config) Option {
 	}
 }
 
+// WithHTTPClient adopts the Transport, Timeout, cookie Jar, and CheckRedirect
+// function from hc. WithTimeout overrides the adopted timeout, and
+// WithRoundTripper overrides the adopted transport.
+func WithHTTPClient(hc *http.Client) Option {
+	return func(o *clientOptions) {
+		o.httpClient = hc
+	}
+}
+
 // WithTimeout sets the per-request timeout for API calls.
 //
 // The default is two minutes. A zero or negative duration disables the timeout;
@@ -81,6 +92,7 @@ func WithTimeout(timeout time.Duration) Option {
 	}
 	return func(o *clientOptions) {
 		o.timeout = timeout
+		o.timeoutSet = true
 	}
 }
 
@@ -191,14 +203,29 @@ func New(opts ...Option) (*Client, error) {
 		}
 	}
 
+	effectiveTimeout := cfg.timeout
+	if cfg.httpClient != nil && !cfg.timeoutSet {
+		effectiveTimeout = cfg.httpClient.Timeout
+	}
+
 	client := resty.New().
 		SetBaseURL(baseURL.String()).
-		SetTimeout(cfg.timeout)
+		SetTimeout(effectiveTimeout)
 	// Resty skips its context timeout when the caller already set a deadline.
 	// http.Client.Timeout is an additional bound, so the shorter deadline wins.
-	client.Client().Timeout = cfg.timeout
+	client.Client().Timeout = effectiveTimeout
 	if cfg.tlsConfig != nil {
 		client.SetTLSClientConfig(cfg.tlsConfig)
+	}
+	if cfg.httpClient != nil {
+		httpClient := client.Client()
+		transport := cfg.httpClient.Transport
+		if transport == nil {
+			transport = http.DefaultTransport
+		}
+		httpClient.Transport = transport
+		httpClient.Jar = cfg.httpClient.Jar
+		httpClient.CheckRedirect = cfg.httpClient.CheckRedirect
 	}
 	if cfg.rt != nil {
 		client.SetTransport(cfg.rt)
@@ -222,7 +249,7 @@ func New(opts ...Option) (*Client, error) {
 	}
 	result := &Client{
 		baseURL:       baseURL.String(),
-		timeout:       cfg.timeout,
+		timeout:       effectiveTimeout,
 		client:        client,
 		tokenProvider: cfg.tokenProvider,
 		tracer:        operationTracer,
