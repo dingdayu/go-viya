@@ -98,6 +98,32 @@ text. Use `-o json` when an agent or script needs the full machine-readable
 result, including Compute context, session, job, final state, condition code,
 log text, and listing text.
 
+Debug SAS code with structured diagnostics and auditable artifacts:
+
+```bash
+viya-cli debug --file ./program.sas -o json
+viya-cli debug --file ./program.sas --artifact-dir ./artifacts/run-001 -o json
+viya-cli debug --code "proc print data=sashelp.class(obs=5); run;" --include-notes
+```
+
+`debug` returns ERROR/WARNING diagnostics (and optional NOTE lines) plus the
+log/listing. With `--artifact-dir` it writes `program.sas`, `log.txt`,
+`listing.txt`, `result.json`, and `manifest.json`. The manifest records SHA-256
+hashes, context/session/job IDs, state, condition code, and diagnostic count for
+traceability. `--fail-on-warning` makes warning-only logs fail the command.
+
+Install or inspect the bundled agent skill:
+
+```bash
+viya-cli skills list
+viya-cli skills install --dir ./skills
+viya-cli skills install --dir ~/.config/opencode/skills
+viya-cli skills install --dir .claude/skills
+```
+
+The `clinical-stats` skill documents the debug/artifact workflow, safety rules,
+and common SDTM/ADaM/TLF tasks for AI agents.
+
 Discover CAS servers, caslibs, tables, columns, and sample rows:
 
 ```bash

@@ -59,6 +59,46 @@ needs structured output. In JSON output, check `ok` first. On success, use
 `listing` for report output and `log` for diagnostics. On failure, inspect
 `error`, `log`, `state`, and `jobConditionCode`.
 
+## Debug and Artifacts
+
+Use `debug` when an agent must review a program rather than just execute it:
+
+```bash
+viya-cli debug --file ./program.sas -o json
+viya-cli debug --file ./program.sas --artifact-dir ./artifacts/run-001 -o json
+```
+
+JSON result fields:
+
+- `diagnostics`: ERROR/WARNING entries (and NOTE with `--include-notes`)
+- `log`, `listing`
+- `state`, `jobConditionCode`
+- `artifactDir` when requested
+
+Artifact bundle:
+
+```text
+program.sas
+log.txt
+listing.txt
+result.json
+manifest.json
+```
+
+`manifest.json` contains SHA-256 hashes and context/session/job IDs. Use
+`--fail-on-warning` for a clean-log QC gate.
+
+Install the bundled skill where the agent framework can discover it:
+
+```bash
+viya-cli skills list
+viya-cli skills install --dir ~/.config/opencode/skills
+viya-cli skills install --dir .claude/skills
+```
+
+The `clinical-stats` skill adds clinical/regulatory safety rules,
+SDTM/ADaM/TLF guidance, and the artifact review loop.
+
 ## CAS Discovery
 
 All CAS discovery commands default to table-like text. Use `-o json` for JSON
