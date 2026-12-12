@@ -125,6 +125,9 @@ viya-cli files download --id file-id
 viya-cli jobs submit --code "proc options; run;" --name options-check
 viya-cli jobs submit --file ./program.sas --context-name "SAS Job Execution compute context"
 viya-cli jobs list --limit 20
+
+viya-cli reports list --limit 20
+viya-cli reports get --id report-id
 viya-cli jobs status --id job-id
 viya-cli jobs log --id job-id
 viya-cli jobs cancel --id job-id

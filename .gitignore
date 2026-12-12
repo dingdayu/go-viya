@@ -21,3 +21,6 @@ go.work.sum
 .idea/
 .vscode/
 *.swp
+
+# viya-cli local binary
+examples/viya-cli/viya-cli

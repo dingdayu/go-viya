@@ -35,7 +35,11 @@ func newConfiguredClient(cfg cliConfig) (*viya.Client, context.Context, context.
 		cancel()
 		return nil, nil, nil, cfg, err
 	}
-	client := viya.NewClient(ctx, baseURLOpt, viya.WithTokenProvider(provider))
+	client, err := viya.New(baseURLOpt, viya.WithTokenProvider(provider))
+	if err != nil {
+		cancel()
+		return nil, nil, nil, cfg, err
+	}
 	return client, ctx, cancel, cfg, nil
 }
 

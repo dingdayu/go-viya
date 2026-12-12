@@ -1160,3 +1160,23 @@ func readCLIMultipartFile(t *testing.T, header *multipart.FileHeader) []byte {
 	}
 	return content
 }
+
+func TestReportsListCommandWritesJSON(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.RequestURI, "/reports/reports?limit=7"; got != want {
+			t.Fatalf("request URI = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"count":1,"items":[{"id":"report-1","name":"Sales Overview"}]}`))
+	}))
+	defer server.Close()
+
+	stdout, _, err := executeCLI("reports", "--base-url", server.URL, "--access-token", "test-token", "-o", "json",
+		"list", "--limit", "7")
+	if err != nil {
+		t.Fatalf("executeCLI() error = %v, stdout = %s", err, stdout)
+	}
+	if !strings.Contains(stdout, `"name": "Sales Overview"`) {
+		t.Fatalf("stdout = %s, want report JSON", stdout)
+	}
+}

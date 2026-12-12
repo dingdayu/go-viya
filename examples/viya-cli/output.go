@@ -192,6 +192,16 @@ func writeCASText(w io.Writer, data any) error {
 	case viya.JobExecutionJob:
 		fmt.Fprintln(tw, "ID\tNAME\tSTATE\tCREATED")
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", v.ID, v.Name, v.State, v.CreationTimeStamp.Format(time.RFC3339))
+	case viya.ReportsResponse:
+		fmt.Fprintln(tw, "ID\tNAME\tMODIFIED")
+		for _, item := range v.Items {
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", item.ID, item.Name, item.ModifiedTimeStamp.Format(time.RFC3339))
+		}
+	case viya.ReportDefinitionResponse:
+		fmt.Fprintln(tw, "ID\tNAME")
+		id, _ := v.Metadata["id"].(string)
+		name, _ := v.Metadata["name"].(string)
+		fmt.Fprintf(tw, "%s\t%s\n", id, name)
 	case string:
 		_, err := fmt.Fprint(w, v)
 		if err != nil || strings.HasSuffix(v, "\n") {

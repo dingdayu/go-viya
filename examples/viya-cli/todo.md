@@ -11,9 +11,12 @@ Goals and constraints for remaining sas-mcp-server replacement work.
 
 ## Remaining Capabilities
 
-- CLI exposure for the new root-package reports and model management helpers:
-  - list/get Visual Analytics reports and create report image jobs from `viya-cli`
-  - list/create/run AutoML projects, list model repository models, list MAS modules, and score MAS module steps from `viya-cli`
+- Reports CLI:
+  - create report image jobs from `viya-cli`
+- Model management CLI:
+  - list/create/run AutoML projects
+  - list model repository models
+  - list MAS modules and score MAS module steps
 
 ## Constraints
 
@@ -34,5 +37,6 @@ Goals and constraints for remaining sas-mcp-server replacement work.
 - Validate and run Compute-based workflow plans through `viya-cli workflow ...`.
 - Provide an agent skill guide that uses `viya-cli` instead of an MCP service.
 - List Visual Analytics reports, get report metadata/definition, and create report image jobs through root `viya` package (`reports.go`).
+- List and inspect Visual Analytics reports through `viya-cli reports list|get`.
 - List AutoML projects, create/run AutoML projects, list registered models, list MAS modules, and score MAS module steps through root `viya` package (`models.go`).
 - Document prompt workflows (debug log, dataset exploration, data quality, statistical analysis, code optimization, macro building, report generation) as agent skills in `SKILLS.md`.

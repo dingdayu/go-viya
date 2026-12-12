@@ -176,26 +176,9 @@ func resolveComputeContext(ctx context.Context, client *viya.Client, cfg cliConf
 }
 
 func waitComputeJob(ctx context.Context, client *viya.Client, sessionID string, jobID string, interval time.Duration) (string, error) {
-	if interval <= 0 {
-		interval = time.Second
+	job, err := client.WaitComputeJobCompleted(ctx, sessionID, jobID, interval)
+	if err != nil {
+		return job.State, err
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		state, err := client.GetComputeJobState(ctx, sessionID, jobID)
-		if err != nil {
-			return state, err
-		}
-		switch state {
-		case "completed", "failed", "canceled", "error":
-			return state, nil
-		}
-
-		select {
-		case <-ctx.Done():
-			return state, ctx.Err()
-		case <-ticker.C:
-		}
-	}
+	return job.State, nil
 }
