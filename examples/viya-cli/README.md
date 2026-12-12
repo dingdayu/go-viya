@@ -139,6 +139,9 @@ viya-cli jobs list --limit 20
 viya-cli jobs status --id job-id
 viya-cli jobs log --id job-id
 viya-cli jobs cancel --id job-id
+
+viya-cli reports list --limit 20
+viya-cli reports get --id report-id
 ```
 
 Validate and run workflow plans:

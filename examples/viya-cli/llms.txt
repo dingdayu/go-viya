@@ -5,7 +5,7 @@ Directory: examples/viya-cli
 
 ## Summary
 
-`viya-cli` is the Go-only agent-facing CLI example for SAS Viya workflows. It can run SAS code through Compute, discover CAS assets, use Viya Files, submit Job Execution jobs, and run project workflow plans through one Compute session with one Compute job per SAS work item.
+`viya-cli` is the Go-only agent-facing CLI example for SAS Viya workflows. It can run SAS code through Compute, discover CAS assets, use Viya Files, submit Job Execution jobs, inspect Visual Analytics reports, and run project workflow plans through one Compute session with one Compute job per SAS work item.
 
 ## Start here
 

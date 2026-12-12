@@ -92,6 +92,10 @@ type jobsOptions struct {
 	cfg cliConfig
 }
 
+type reportsOptions struct {
+	cfg cliConfig
+}
+
 func main() {
 	cmd := newRootCommand(cliIO{
 		stdout: os.Stdout,

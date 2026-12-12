@@ -31,6 +31,7 @@ It reads configuration from flags, environment variables, and
 	cmd.AddCommand(newDataCommand(ioStreams))
 	cmd.AddCommand(newFilesCommand(ioStreams))
 	cmd.AddCommand(newJobsCommand(ioStreams))
+	cmd.AddCommand(newReportsCommand(ioStreams))
 	cmd.AddCommand(newWorkflowCommand(ioStreams))
 	return cmd
 }
@@ -502,4 +503,49 @@ func (f casTableFlags) require() error {
 		return err
 	}
 	return requireFlag("table", f.table)
+}
+
+func newReportsCommand(ioStreams cliIO) *cobra.Command {
+	opts := &reportsOptions{cfg: cliConfig{Timeout: 5 * time.Minute}}
+	cmd := &cobra.Command{
+		Use:   "reports",
+		Short: "List and inspect Visual Analytics reports",
+	}
+	addConfigFlags(cmd.PersistentFlags(), &opts.cfg)
+	cmd.AddCommand(newReportsListCommand(ioStreams, opts))
+	cmd.AddCommand(newReportsGetCommand(ioStreams, opts))
+	return cmd
+}
+
+func newReportsListCommand(ioStreams cliIO, opts *reportsOptions) *cobra.Command {
+	var limit int
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "List Visual Analytics reports",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runViyaCommand(ioStreams, opts.cfg, func(ctx context.Context, client *viya.Client) (any, error) {
+				return client.Reports.List(ctx, viya.ListOptions{Limit: limit})
+			})
+		},
+	}
+	cmd.Flags().IntVar(&limit, "limit", 20, "Maximum reports to return")
+	return cmd
+}
+
+func newReportsGetCommand(ioStreams cliIO, opts *reportsOptions) *cobra.Command {
+	var reportID string
+	cmd := &cobra.Command{
+		Use:   "get",
+		Short: "Get report metadata and definition",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := requireFlag("id", reportID); err != nil {
+				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+			}
+			return runViyaCommand(ioStreams, opts.cfg, func(ctx context.Context, client *viya.Client) (any, error) {
+				return client.Reports.Get(ctx, reportID)
+			})
+		},
+	}
+	cmd.Flags().StringVar(&reportID, "id", "", "Report ID")
+	return cmd
 }
