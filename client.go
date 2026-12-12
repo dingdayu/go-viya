@@ -182,6 +182,9 @@ type Client struct {
 	rest   *rest.Client
 	tracer trace.Tracer
 	logger *slog.Logger
+
+	// Batch groups Batch API operations.
+	Batch *BatchService
 }
 
 // New creates a SAS Viya REST client from the supplied options.
@@ -243,13 +246,15 @@ func New(opts ...Option) (*Client, error) {
 	if cfg.tracerProvider != nil {
 		operationTracer = cfg.tracerProvider.Tracer("github.com/dingdayu/go-viya")
 	}
-	return &Client{
+	result := &Client{
 		baseURL: baseURL.String(),
 		timeout: restClient.Timeout(),
 		rest:    restClient,
 		tracer:  operationTracer,
 		logger:  cfg.logger,
-	}, nil
+	}
+	result.Batch = newBatchService(result)
+	return result, nil
 }
 
 // NewClient creates a SAS Viya REST client bound to baseURL.
