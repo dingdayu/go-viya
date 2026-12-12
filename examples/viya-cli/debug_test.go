@@ -188,3 +188,37 @@ func TestDebugCommandWritesDiagnosticsAndArtifacts(t *testing.T) {
 		t.Fatalf("artifact log = %q, want full log", logBytes)
 	}
 }
+
+func TestDebugCommandReusesProvidedSession(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/compute/sessions/session-1/jobs":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"job-1"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"job-1","state":"completed"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1/log":
+			_, _ = w.Write([]byte("NOTE: done\n"))
+		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1/listing":
+			_, _ = w.Write([]byte("listing\n"))
+		default:
+			t.Fatalf("unexpected request with provided session: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	stdout, _, err := executeCLI("debug",
+		"--base-url", server.URL,
+		"--access-token", "test-token",
+		"--session-id", "session-1",
+		"-o", "json",
+		"--code", "data _null_; run;",
+	)
+	if err != nil {
+		t.Fatalf("executeCLI() error = %v, stdout = %s", err, stdout)
+	}
+	if !strings.Contains(stdout, `"sessionId": "session-1"`) {
+		t.Fatalf("stdout = %s, want reused session ID", stdout)
+	}
+}

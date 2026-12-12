@@ -59,6 +59,7 @@ result.json, and a manifest with SHA-256 hashes for traceability.`,
 	addConfigFlags(flags, &opts.cfg)
 	flags.StringVar(&opts.cfg.ContextID, "context-id", "", "Compute context ID")
 	flags.StringVar(&opts.cfg.ContextName, "context-name", "", "Compute context name")
+	flags.StringVar(&opts.cfg.SessionID, "session-id", "", "Reuse an existing Compute session ID; it is not deleted")
 	flags.DurationVar(&opts.cfg.PollInterval, "poll-interval", opts.cfg.PollInterval, "Compute job polling interval")
 	flags.BoolVar(&opts.cfg.KeepSession, "keep-session", opts.cfg.KeepSession, "Keep the Compute session after execution")
 	flags.BoolVar(&opts.cfg.IncludeOutput, "include-output", opts.cfg.IncludeOutput, "Include full log and listing text in output")
@@ -81,33 +82,38 @@ func runDebug(ioStreams cliIO, opts *debugOptions) error {
 	}
 	defer cancel()
 
-	contextID, contextName, err := resolveComputeContext(ctx, client, cfg)
-	if err != nil {
-		return writeDebugFailure(ioStreams.stdout, cfg.Output, debugResult{runResult: runResult{Error: err.Error()}})
-	}
+	contextID, contextName := "", ""
+	sessionID := cfg.SessionID
+	if sessionID == "" {
+		contextID, contextName, err = resolveComputeContext(ctx, client, cfg)
+		if err != nil {
+			return writeDebugFailure(ioStreams.stdout, cfg.Output, debugResult{runResult: runResult{Error: err.Error()}})
+		}
 
-	session, err := client.CreateComputeSession(ctx, contextID, viya.CreateComputeSessionRequest{
-		Name: fmt.Sprintf("viya-cli-debug-%d", time.Now().Unix()),
-	})
-	if err != nil {
-		return writeDebugFailure(ioStreams.stdout, cfg.Output, debugResult{runResult: runResult{ContextID: contextID, ContextName: contextName, Error: err.Error()}})
+		session, err := client.CreateComputeSession(ctx, contextID, viya.CreateComputeSessionRequest{
+			Name: fmt.Sprintf("viya-cli-debug-%d", time.Now().Unix()),
+		})
+		if err != nil {
+			return writeDebugFailure(ioStreams.stdout, cfg.Output, debugResult{runResult: runResult{ContextID: contextID, ContextName: contextName, Error: err.Error()}})
+		}
+		sessionID = session.ID
+
+		if !cfg.KeepSession {
+			defer func() {
+				cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cleanupCancel()
+				_ = client.DeleteComputeSession(cleanupCtx, sessionID)
+			}()
+		}
 	}
 
 	result := runResult{
 		ContextID:   contextID,
 		ContextName: contextName,
-		SessionID:   session.ID,
+		SessionID:   sessionID,
 	}
 
-	if !cfg.KeepSession {
-		defer func() {
-			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cleanupCancel()
-			_ = client.DeleteComputeSession(cleanupCtx, session.ID)
-		}()
-	}
-
-	job, err := client.CreateComputeJob(ctx, session.ID, viya.CreateComputeJobRequest{
+	job, err := client.CreateComputeJob(ctx, sessionID, viya.CreateComputeJobRequest{
 		Code:    splitCodeLines(code),
 		Version: 3,
 	})
@@ -117,15 +123,15 @@ func runDebug(ioStreams cliIO, opts *debugOptions) error {
 	}
 	result.JobID = job.ID
 
-	jobInfo, waitErr := client.WaitComputeJobCompleted(ctx, session.ID, job.ID, cfg.PollInterval)
+	jobInfo, waitErr := client.WaitComputeJobCompleted(ctx, sessionID, job.ID, cfg.PollInterval)
 	result.State = jobInfo.State
 	result.JobConditionCode = jobInfo.JobConditionCode
 
-	logText, logErr := client.GetComputeJobLogText(ctx, session.ID, job.ID)
+	logText, logErr := client.GetComputeJobLogText(ctx, sessionID, job.ID)
 	if logErr != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("get log: %v", logErr))
 	}
-	listing, listingErr := client.GetComputeJobListingText(ctx, session.ID, job.ID)
+	listing, listingErr := client.GetComputeJobListingText(ctx, sessionID, job.ID)
 	if listingErr != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("get listing: %v", listingErr))
 	}

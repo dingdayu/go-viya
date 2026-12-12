@@ -29,6 +29,7 @@ type cliConfig struct {
 	AccessToken   string
 	ContextID     string
 	ContextName   string
+	SessionID     string
 	Profile       string
 	SASConfigDir  string
 	Timeout       time.Duration

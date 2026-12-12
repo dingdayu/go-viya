@@ -124,6 +124,24 @@ viya-cli skills install --dir .claude/skills
 The `clinical-stats` skill documents the debug/artifact workflow, safety rules,
 and common SDTM/ADaM/TLF tasks for AI agents.
 
+
+### Runtime and session semantics
+
+- `run` and `debug` both execute SAS. `debug` adds ERROR/WARNING diagnostics and
+  optional artifact capture; it is not an interactive breakpoint debugger and
+  there is no local SAS syntax dry-run.
+- Each `run`/`debug` invocation creates a new Compute session by default and
+  deletes it afterward unless `--keep-session` is set.
+- `--session-id <id>` reuses an existing Compute session instead of creating
+  one; the CLI never deletes a caller-provided session. Use it to run multiple
+  code chunks against the same WORK tables and global macro variables.
+- `workflow` creates one Compute session for serial steps and one Compute job
+  per step. Serial steps share session state. Each parallel branch runs in its
+  own isolated session, so parallel branches do not share WORK/macros; their
+  results merge only at the workflow result level.
+- `--keep-session` keeps the session ID in the result so a human or agent can
+  continue with `--session-id`.
+
 Discover CAS servers, caslibs, tables, columns, and sample rows:
 
 ```bash

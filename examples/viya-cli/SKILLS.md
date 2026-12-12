@@ -99,6 +99,17 @@ viya-cli skills install --dir .claude/skills
 The `clinical-stats` skill adds clinical/regulatory safety rules,
 SDTM/ADaM/TLF guidance, and the artifact review loop.
 
+## Runtime semantics
+
+- `run` and `debug` execute one SAS job. `debug` adds diagnostics/artifacts; it is
+  not an interactive breakpoint debugger and has no local syntax dry-run.
+- A new Compute session is created per invocation and deleted unless
+  `--keep-session`.
+- `--session-id` reuses an existing session; the CLI does not delete it. Use this
+  to run multiple chunks against the same WORK tables and macros.
+- `workflow` uses one session for serial steps (one job per step) and an isolated
+  session per parallel branch. Parallel branches do not share WORK/macros.
+
 ## CAS Discovery
 
 All CAS discovery commands default to table-like text. Use `-o json` for JSON
