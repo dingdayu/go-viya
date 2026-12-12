@@ -53,9 +53,10 @@ type TokenProvider interface {
 }
 
 type tokenProviderOptions struct {
-	baseURL      *url.URL
-	clientID     string
-	clientSecret string
+	baseURL        *url.URL
+	clientID       string
+	clientSecret   string
+	tracerProvider trace.TracerProvider
 }
 
 // TokenProviderOption configures token providers that use SAS Logon OAuth2 clients.
@@ -84,6 +85,15 @@ func WithOAuthClientProvider(provider *ClientCredentialsTokenProvider) TokenProv
 	}
 }
 
+// WithTokenTracerProvider sets the OpenTelemetry tracer provider used by token
+// provider spans. The package-level provider is used when this option is not
+// set.
+func WithTokenTracerProvider(provider trace.TracerProvider) TokenProviderOption {
+	return func(o *tokenProviderOptions) {
+		o.tracerProvider = provider
+	}
+}
+
 // ClientCredentialsTokenProvider provides bearer tokens using the OAuth2 client credentials flow.
 //
 // It is also used as the shared credential holder by Password/AuthCode providers.
@@ -95,6 +105,7 @@ type ClientCredentialsTokenProvider struct {
 	mu      sync.Mutex
 	token   *oauth2.Token
 	refresh singleflight.Group
+	tracer  trace.Tracer
 }
 
 func (p *ClientCredentialsTokenProvider) tokenURL() string {
@@ -103,7 +114,7 @@ func (p *ClientCredentialsTokenProvider) tokenURL() string {
 
 // Token returns a bearer token from SAS Logon, refreshing the cached token as needed.
 func (p *ClientCredentialsTokenProvider) Token(ctx context.Context) (string, error) {
-	ctx, span := tracer.Start(ctx, "ClientCredentialsTokenProvider.Token")
+	ctx, span := p.tracer.Start(ctx, "ClientCredentialsTokenProvider.Token")
 	defer span.End()
 
 	tok, cached, err := p.obtainToken(ctx, func(ctx context.Context, _ *oauth2.Token) (*oauth2.Token, error) {
@@ -217,7 +228,7 @@ type PasswordTokenProvider struct {
 
 // Token returns a bearer token for the configured username and password, refreshing the cached token as needed.
 func (p *PasswordTokenProvider) Token(ctx context.Context) (string, error) {
-	ctx, span := tracer.Start(ctx, "PasswordTokenProvider.Token")
+	ctx, span := p.tracer.Start(ctx, "PasswordTokenProvider.Token")
 	defer span.End()
 
 	tok, cached, err := p.obtainToken(ctx, func(ctx context.Context, current *oauth2.Token) (*oauth2.Token, error) {
@@ -245,7 +256,7 @@ type AuthCodeTokenProvider struct {
 
 // Token exchanges the configured authorization code for a bearer token, then refreshes the cached token as needed.
 func (p *AuthCodeTokenProvider) Token(ctx context.Context) (string, error) {
-	ctx, span := tracer.Start(ctx, "AuthCodeTokenProvider.Token")
+	ctx, span := p.tracer.Start(ctx, "AuthCodeTokenProvider.Token")
 	defer span.End()
 
 	tok, cached, err := p.obtainToken(ctx, func(ctx context.Context, current *oauth2.Token) (*oauth2.Token, error) {
@@ -280,10 +291,16 @@ func newCredentialBase(options tokenProviderOptions, requireSecret bool) (*Clien
 		return nil, &InvalidParameterError{Parameter: "clientSecret", Reason: "must not be empty for client credentials flow"}
 	}
 
+	tokenTracer := tracer
+	if options.tracerProvider != nil {
+		tokenTracer = options.tracerProvider.Tracer("github.com/dingdayu/go-viya")
+	}
+
 	return &ClientCredentialsTokenProvider{
 		baseURL:      baseURL,
 		clientID:     clientID,
 		clientSecret: clientSecret,
+		tracer:       tokenTracer,
 	}, nil
 }
 
@@ -349,15 +366,21 @@ func NewAuthCodeTokenProvider(code string, baseURL *url.URL, opts ...TokenProvid
 
 // NewClientCredentialsTokenProvider creates a token provider for service-to-service authentication.
 func NewClientCredentialsTokenProvider(clientID, clientSecret string, baseURL *url.URL) (*ClientCredentialsTokenProvider, error) {
+	return NewClientCredentialsTokenProviderWithOptions(clientID, clientSecret, baseURL)
+}
+
+// NewClientCredentialsTokenProviderWithOptions creates a client-credentials
+// provider with additional token-provider options, such as a custom tracer.
+func NewClientCredentialsTokenProviderWithOptions(clientID, clientSecret string, baseURL *url.URL, opts ...TokenProviderOption) (*ClientCredentialsTokenProvider, error) {
 	options := tokenProviderOptions{
 		baseURL:      baseURL,
 		clientID:     clientID,
 		clientSecret: clientSecret,
 	}
-	base, err := newCredentialBase(options, true)
-	if err != nil {
-		return nil, err
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
 	}
-
-	return base, nil
+	return newCredentialBase(options, true)
 }
