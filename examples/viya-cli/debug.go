@@ -145,6 +145,9 @@ func runDebug(ioStreams cliIO, opts *debugOptions) error {
 				break
 			}
 		}
+		if logErr != nil {
+			result.Error = fmt.Sprintf("SAS log unavailable; cannot evaluate warnings: %v", logErr)
+		}
 	}
 	result.OK = result.Error == ""
 
@@ -190,6 +193,9 @@ func writeDebugOutput(w io.Writer, format string, result debugResult) error {
 
 	if result.Error != "" {
 		_, _ = fmt.Fprintf(w, "error: %s\n", result.Error)
+	}
+	for _, warning := range result.Warnings {
+		_, _ = fmt.Fprintf(w, "warning: %s\n", warning)
 	}
 	if result.ContextID != "" {
 		_, _ = fmt.Fprintf(w, "context: %s (%s)\n", result.ContextName, result.ContextID)
