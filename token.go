@@ -365,7 +365,13 @@ func NewAuthCodeTokenProvider(code string, baseURL *url.URL, opts ...TokenProvid
 }
 
 // NewClientCredentialsTokenProvider creates a token provider for service-to-service authentication.
-func NewClientCredentialsTokenProvider(clientID, clientSecret string, baseURL *url.URL, opts ...TokenProviderOption) (*ClientCredentialsTokenProvider, error) {
+func NewClientCredentialsTokenProvider(clientID, clientSecret string, baseURL *url.URL) (*ClientCredentialsTokenProvider, error) {
+	return NewClientCredentialsTokenProviderWithOptions(clientID, clientSecret, baseURL)
+}
+
+// NewClientCredentialsTokenProviderWithOptions creates a client-credentials
+// provider with additional token-provider options, such as a custom tracer.
+func NewClientCredentialsTokenProviderWithOptions(clientID, clientSecret string, baseURL *url.URL, opts ...TokenProviderOption) (*ClientCredentialsTokenProvider, error) {
 	options := tokenProviderOptions{
 		baseURL:      baseURL,
 		clientID:     clientID,
@@ -376,10 +382,5 @@ func NewClientCredentialsTokenProvider(clientID, clientSecret string, baseURL *u
 			opt(&options)
 		}
 	}
-	base, err := newCredentialBase(options, true)
-	if err != nil {
-		return nil, err
-	}
-
-	return base, nil
+	return newCredentialBase(options, true)
 }

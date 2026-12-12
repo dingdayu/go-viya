@@ -384,7 +384,7 @@ func TestTokenProviderWithTracerProvider(t *testing.T) {
 	defer server.Close()
 
 	u, _ := url.Parse(server.URL)
-	provider, err := NewClientCredentialsTokenProvider(
+	provider, err := NewClientCredentialsTokenProviderWithOptions(
 		"client-id",
 		"client-secret",
 		u,
