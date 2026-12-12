@@ -34,7 +34,7 @@ This repository is intentionally narrow in scope: it is not a generated client f
 
 ## What the library covers
 
-- Identities: refresh cache, list users, read LDAP configuration, patch LDAP group configuration, update LDAP object filters
+- Identities: refresh cache, list users and groups, read LDAP configuration, patch LDAP group configuration, update LDAP object filters
 - Configuration: read configuration definitions
 - Batch: contexts, file sets, files, jobs, reusable batch servers, job logs and state
 - Compute: contexts, sessions, jobs, output, logs

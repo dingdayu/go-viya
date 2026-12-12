@@ -130,3 +130,36 @@ func TestUpdateIdentitiesLDAPObjectFilter(t *testing.T) {
 		t.Fatalf("UpdateIdentitiesLDAPObjectFilter() error = %v", err)
 	}
 }
+
+func TestGetIdentitiesGroups(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/identities/groups"; got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+		if got, want := r.URL.Query().Get("limit"), "100"; got != want {
+			t.Fatalf("limit = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"count":1,"items":[{"id":"group-1","name":"Admins","providerId":"ldap"}]}`))
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse() error = %v", err)
+	}
+	client := NewClient(t.Context(), WithBaseURL(u))
+
+	groups, err := client.GetIdentitiesGroups(t.Context())
+	if err != nil {
+		t.Fatalf("GetIdentitiesGroups() error = %v", err)
+	}
+	if len(groups.Items) != 1 || groups.Items[0].Name != "Admins" {
+		t.Fatalf("Items = %#v, want Admins", groups.Items)
+	}
+	if got, want := groups.Items[0].ProviderID, "ldap"; got != want {
+		t.Fatalf("ProviderID = %q, want %q", got, want)
+	}
+}

@@ -222,7 +222,7 @@ Current implemented areas include:
   - Set, get, and must-get helpers for a process-wide default client.
 - Identities:
   - Refresh the identities cache.
-  - List identity users.
+  - List identity users and groups.
   - Read LDAP user configuration.
   - Patch LDAP group configuration.
   - Update LDAP object filters from usernames.
