@@ -64,6 +64,7 @@ func newRunCommand(ioStreams cliIO) *cobra.Command {
 	addConfigFlags(flags, &opts.cfg)
 	flags.StringVar(&opts.cfg.ContextID, "context-id", "", "Compute context ID")
 	flags.StringVar(&opts.cfg.ContextName, "context-name", "", "Compute context name")
+	flags.StringVar(&opts.cfg.SessionID, "session-id", "", "Reuse an existing Compute session ID; it is not deleted")
 	flags.DurationVar(&opts.cfg.PollInterval, "poll-interval", opts.cfg.PollInterval, "Compute job polling interval")
 	flags.BoolVar(&opts.cfg.KeepSession, "keep-session", opts.cfg.KeepSession, "Keep the Compute session after execution")
 	flags.BoolVar(&opts.cfg.IncludeOutput, "include-output", opts.cfg.IncludeOutput, "Include log and listing text in JSON output")

@@ -114,6 +114,19 @@ viya-cli skills install --dir .claude/skills
 `clinical-stats` skill 记录了 debug/artifact 工作流、安全规则，以及常见的
 SDTM/ADaM/TLF 任务。
 
+
+### Runtime 与 session 语义
+
+- `run` 和 `debug` 都会执行 SAS；`debug` 额外提供 ERROR/WARNING 诊断和 artifact，
+  它不是交互式断点调试器，也没有本地 SAS 语法 dry-run。
+- 每次 `run`/`debug` 默认新建 Compute session，结束后删除；`--keep-session`
+  会保留 session。
+- `--session-id <id>` 复用已有 Compute session，CLI 不会删除调用方提供的 session。
+  用它可以让多段代码共享 WORK 表和全局宏变量。
+- `workflow` 为串行 step 创建一个 session，每个 step 一个 Compute job；串行 step
+  共享 session 状态。并行分支各自使用隔离 session，不共享 WORK/宏，只在结果层合并。
+- `--keep-session` 会在结果中保留 session ID，便于后续用 `--session-id` 继续。
+
 发现 CAS 服务器、caslibs、表、列和示例行：
 
 ```bash

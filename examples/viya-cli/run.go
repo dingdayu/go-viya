@@ -51,33 +51,38 @@ func runSAS(ioStreams cliIO, opts *runOptions) error {
 	}
 	defer cancel()
 
-	contextID, contextName, err := resolveComputeContext(ctx, client, cfg)
-	if err != nil {
-		return writeFailure(ioStreams.stdout, opts.cfg.Output, runResult{Error: err.Error()})
-	}
+	contextID, contextName := "", ""
+	sessionID := cfg.SessionID
+	if sessionID == "" {
+		contextID, contextName, err = resolveComputeContext(ctx, client, cfg)
+		if err != nil {
+			return writeFailure(ioStreams.stdout, opts.cfg.Output, runResult{Error: err.Error()})
+		}
 
-	session, err := client.CreateComputeSession(ctx, contextID, viya.CreateComputeSessionRequest{
-		Name: fmt.Sprintf("viya-cli-%d", time.Now().Unix()),
-	})
-	if err != nil {
-		return writeFailure(ioStreams.stdout, opts.cfg.Output, runResult{ContextID: contextID, ContextName: contextName, Error: err.Error()})
+		session, err := client.CreateComputeSession(ctx, contextID, viya.CreateComputeSessionRequest{
+			Name: fmt.Sprintf("viya-cli-%d", time.Now().Unix()),
+		})
+		if err != nil {
+			return writeFailure(ioStreams.stdout, opts.cfg.Output, runResult{ContextID: contextID, ContextName: contextName, Error: err.Error()})
+		}
+		sessionID = session.ID
+
+		if !cfg.KeepSession {
+			defer func() {
+				cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cleanupCancel()
+				_ = client.DeleteComputeSession(cleanupCtx, sessionID)
+			}()
+		}
 	}
 
 	result := runResult{
 		ContextID:   contextID,
 		ContextName: contextName,
-		SessionID:   session.ID,
+		SessionID:   sessionID,
 	}
 
-	if !cfg.KeepSession {
-		defer func() {
-			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cleanupCancel()
-			_ = client.DeleteComputeSession(cleanupCtx, session.ID)
-		}()
-	}
-
-	job, err := client.CreateComputeJob(ctx, session.ID, viya.CreateComputeJobRequest{
+	job, err := client.CreateComputeJob(ctx, sessionID, viya.CreateComputeJobRequest{
 		Code:    splitCodeLines(sasCode),
 		Version: 3,
 	})
@@ -87,7 +92,7 @@ func runSAS(ioStreams cliIO, opts *runOptions) error {
 	}
 	result.JobID = job.ID
 
-	state, err := waitComputeJob(ctx, client, session.ID, job.ID, cfg.PollInterval)
+	state, err := waitComputeJob(ctx, client, sessionID, job.ID, cfg.PollInterval)
 	if err != nil {
 		result.State = state
 		result.Error = err.Error()
@@ -95,17 +100,17 @@ func runSAS(ioStreams cliIO, opts *runOptions) error {
 	}
 	result.State = state
 
-	jobInfo, err := client.GetComputeJobInfo(ctx, session.ID, job.ID)
+	jobInfo, err := client.GetComputeJobInfo(ctx, sessionID, job.ID)
 	if err == nil {
 		result.JobConditionCode = jobInfo.JobConditionCode
 	}
 
 	if cfg.IncludeOutput {
-		result.Log, err = client.GetComputeJobLogText(ctx, session.ID, job.ID)
+		result.Log, err = client.GetComputeJobLogText(ctx, sessionID, job.ID)
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("get log: %v", err))
 		}
-		result.Listing, err = client.GetComputeJobListingText(ctx, session.ID, job.ID)
+		result.Listing, err = client.GetComputeJobListingText(ctx, sessionID, job.ID)
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("get listing: %v", err))
 		}

@@ -25,6 +25,13 @@ Directory: examples/viya-cli
 - Each workflow run creates one Compute session. Each work item creates one Compute job in that session.
 - File-backed work items also inject `_SASPROGRAMFILE` and `_SASPROGRAMDIR` so SAS code can compute relative paths the same way as the SAS VS Code extension.
 
+## Runtime and sessions
+
+- `run` and `debug` execute one job; `debug` adds diagnostics/artifacts. Neither is an interactive breakpoint debugger or a local syntax dry-run.
+- Each invocation creates a session by default and deletes it unless `--keep-session`.
+- `--session-id` reuses an existing session and never deletes it; use it for multi-chunk WORK/macro continuity.
+- `workflow` uses one session for serial steps and isolated sessions per parallel branch.
+
 ## Debug and artifacts
 
 - `viya-cli debug --file program.sas -o json` returns `diagnostics`, `log`, `listing`, `state`, and `jobConditionCode`.
