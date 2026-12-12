@@ -185,6 +185,8 @@ type Client struct {
 
 	// Batch groups Batch API operations.
 	Batch *BatchService
+	// Compute groups Compute API operations.
+	Compute *ComputeService
 }
 
 // New creates a SAS Viya REST client from the supplied options.
@@ -254,6 +256,7 @@ func New(opts ...Option) (*Client, error) {
 		logger:  cfg.logger,
 	}
 	result.Batch = newBatchService(result)
+	result.Compute = newComputeService(result)
 	return result, nil
 }
 

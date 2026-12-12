@@ -1,6 +1,6 @@
 # Service Facade
 
-Status: Batch is implemented as a pilot. Other services are planned additive
+Status: Batch and Compute are implemented. Other services are planned additive
 work; the flat `Client` API remains fully supported.
 
 ## Goal
@@ -96,7 +96,7 @@ Planned method names:
 ## Rollout
 
 1. Batch (implemented in `batch_facade.go`).
-2. Compute.
+2. Compute (implemented in `compute_facade.go`).
 3. Identity + Files + JobExecution.
 4. CAS + Reports + Models.
 
