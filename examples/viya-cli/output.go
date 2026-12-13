@@ -103,30 +103,130 @@ func writeRunText(w io.Writer, result runResult) error {
 			}
 		}
 		if result.Log != "" {
-			_, err := fmt.Fprintf(w, "\n%s", result.Log)
+			if _, err := fmt.Fprintf(w, "\n%s", result.Log); err != nil {
+				return err
+			}
+			if !strings.HasSuffix(result.Log, "\n") {
+				if _, err := fmt.Fprintln(w); err != nil {
+					return err
+				}
+			}
+		}
+	} else if result.Listing != "" {
+		if _, err := fmt.Fprint(w, result.Listing); err != nil {
 			return err
 		}
-		return nil
+		if !strings.HasSuffix(result.Listing, "\n") {
+			if _, err := fmt.Fprintln(w); err != nil {
+				return err
+			}
+		}
+	} else if result.Log != "" {
+		if _, err := fmt.Fprint(w, result.Log); err != nil {
+			return err
+		}
+		if !strings.HasSuffix(result.Log, "\n") {
+			if _, err := fmt.Fprintln(w); err != nil {
+				return err
+			}
+		}
+	} else {
+		if _, err := fmt.Fprintf(w, "state: %s\njob: %s\nsession: %s\n", result.State, result.JobID, result.SessionID); err != nil {
+			return err
+		}
 	}
+	if result.ArtifactDir != "" {
+		if _, err := fmt.Fprintf(w, "artifacts: %s\n", result.ArtifactDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-	if result.Listing != "" {
-		_, err := fmt.Fprint(w, result.Listing)
-		if err != nil || strings.HasSuffix(result.Listing, "\n") {
+func writeSessionCleanupText(w io.Writer, result sessionCleanupResult) error {
+	verb := "deleted"
+	if result.DryRun {
+		verb = "matched (dry run)"
+	}
+	for _, row := range result.Matched {
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", row.ID, row.Name, row.State, row.Created); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(w)
+	}
+	if _, err := fmt.Fprintf(w, "%d session(s) %s", len(result.Matched), verb); err != nil {
 		return err
 	}
-	if result.Log != "" {
-		_, err := fmt.Fprint(w, result.Log)
-		if err != nil || strings.HasSuffix(result.Log, "\n") {
+	if len(result.Failed) > 0 {
+		if _, err := fmt.Fprintf(w, ", %d failed", len(result.Failed)); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(w)
+	}
+	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(w, "state: %s\njob: %s\nsession: %s\n", result.State, result.JobID, result.SessionID)
-	return err
+	for _, row := range result.Failed {
+		if _, err := fmt.Fprintf(w, "error: session %s: %s\n", row.ID, row.Error); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeBatchRunText(w io.Writer, result batchRunResult) error {
+	if result.Error != "" {
+		if _, err := fmt.Fprintf(w, "error: %s\n", result.Error); err != nil {
+			return err
+		}
+	}
+	for _, warning := range result.Warnings {
+		if _, err := fmt.Fprintf(w, "warning: %s\n", warning); err != nil {
+			return err
+		}
+	}
+	if result.JobID != "" {
+		if _, err := fmt.Fprintf(w, "job: %s\n", result.JobID); err != nil {
+			return err
+		}
+	}
+	if result.State != "" {
+		if _, err := fmt.Fprintf(w, "state: %s\n", result.State); err != nil {
+			return err
+		}
+	}
+	if result.ReturnCode != 0 {
+		if _, err := fmt.Fprintf(w, "return code: %d\n", result.ReturnCode); err != nil {
+			return err
+		}
+	}
+	if result.FileSetID != "" {
+		if _, err := fmt.Fprintf(w, "file set: %s\n", result.FileSetID); err != nil {
+			return err
+		}
+	}
+	if result.ContextName != "" && result.ContextID != "" {
+		if _, err := fmt.Fprintf(w, "context: %s (%s)\n", result.ContextName, result.ContextID); err != nil {
+			return err
+		}
+	} else if result.ContextName != "" {
+		if _, err := fmt.Fprintf(w, "context: %s\n", result.ContextName); err != nil {
+			return err
+		}
+	} else if result.ContextID != "" {
+		if _, err := fmt.Fprintf(w, "context: %s\n", result.ContextID); err != nil {
+			return err
+		}
+	}
+	for _, line := range result.Output {
+		if _, err := fmt.Fprintln(w, line); err != nil {
+			return err
+		}
+	}
+	for _, line := range result.Errors {
+		if _, err := fmt.Fprintln(w, line); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeCASText(w io.Writer, data any) error {
@@ -197,6 +297,66 @@ func writeCASText(w io.Writer, data any) error {
 		for _, item := range v.Items {
 			fmt.Fprintf(tw, "%s\t%s\t%s\n", item.ID, item.Name, item.ModifiedTimeStamp.Format(time.RFC3339))
 		}
+	case viya.ComputeSessionsResponse:
+		fmt.Fprintln(tw, "ID\tNAME\tSTATE\tCREATED")
+		for _, item := range v.Items {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", item.ID, item.Name, item.State, formatSessionTime(item.CreationTimeStamp))
+		}
+	case viya.ComputeSession:
+		fmt.Fprintln(tw, "ID\tNAME\tSTATE\tCREATED")
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", v.ID, v.Name, v.State, formatSessionTime(v.CreationTimeStamp))
+	case sessionCleanupResult:
+		return writeSessionCleanupText(w, v)
+	case viya.BatchContextsResponse:
+		fmt.Fprintln(tw, "ID\tNAME\tSTATE\tQUEUE")
+		for _, item := range v.Items {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", item.ID, item.Name, item.State, item.QueueName)
+		}
+	case viya.BatchContext:
+		fmt.Fprintln(tw, "ID\tNAME\tSTATE\tQUEUE")
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", v.ID, v.Name, v.State, v.QueueName)
+	case viya.BatchFileSetsResponse:
+		fmt.Fprintln(tw, "ID\tCONTEXT\tCREATED")
+		for _, item := range v.Items {
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", item.ID, item.ContextID, item.CreationTimeStamp.Format(time.RFC3339))
+		}
+	case viya.BatchFileSet:
+		fmt.Fprintln(tw, "ID\tCONTEXT\tCREATED")
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", v.ID, v.ContextID, v.CreationTimeStamp.Format(time.RFC3339))
+	case viya.BatchFilesResponse:
+		fmt.Fprintln(tw, "NAME\tSIZE\tMODIFIED")
+		for _, item := range v.Items {
+			fmt.Fprintf(tw, "%s\t%d\t%s\n", item.Name, item.Size, item.ModifiedTimeStamp.Format(time.RFC3339))
+		}
+	case viya.BatchFile:
+		fmt.Fprintln(tw, "NAME\tSIZE\tMODIFIED")
+		fmt.Fprintf(tw, "%s\t%d\t%s\n", v.Name, v.Size, v.ModifiedTimeStamp.Format(time.RFC3339))
+	case viya.BatchJobsResponse:
+		fmt.Fprintln(tw, "ID\tNAME\tSTATE\tRETURN\tCREATED")
+		for _, item := range v.Items {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n", item.ID, item.Name, item.State, item.ReturnCode, item.CreationTimeStamp.Format(time.RFC3339))
+		}
+	case viya.BatchJob:
+		fmt.Fprintln(tw, "ID\tNAME\tSTATE\tRETURN\tCREATED")
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n", v.ID, v.Name, v.State, v.ReturnCode, v.CreationTimeStamp.Format(time.RFC3339))
+	case viya.BatchServersResponse:
+		fmt.Fprintln(tw, "ID\tCONTEXT\tHOST\tSTATE")
+		for _, item := range v.Items {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", item.ID, item.ContextID, item.HostName, item.State)
+		}
+	case viya.BatchServer:
+		fmt.Fprintln(tw, "ID\tCONTEXT\tHOST\tSTATE")
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", v.ID, v.ContextID, v.HostName, v.State)
+	case viya.BatchJobOutput:
+		for _, line := range v.Output {
+			fmt.Fprintln(w, line)
+		}
+		for _, line := range v.Errors {
+			fmt.Fprintln(w, line)
+		}
+		return nil
+	case batchRunResult:
+		return writeBatchRunText(w, v)
 	case viya.ReportDefinitionResponse:
 		fmt.Fprintln(tw, "ID\tNAME")
 		id, _ := v.Metadata["id"].(string)

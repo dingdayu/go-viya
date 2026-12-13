@@ -40,17 +40,19 @@ type cliConfig struct {
 }
 
 type runResult struct {
-	OK               bool     `json:"ok"`
-	ContextID        string   `json:"contextId,omitempty"`
-	ContextName      string   `json:"contextName,omitempty"`
-	SessionID        string   `json:"sessionId,omitempty"`
-	JobID            string   `json:"jobId,omitempty"`
-	State            string   `json:"state,omitempty"`
-	JobConditionCode int      `json:"jobConditionCode"`
-	Log              string   `json:"log,omitempty"`
-	Listing          string   `json:"listing,omitempty"`
-	Warnings         []string `json:"warnings,omitempty"`
-	Error            string   `json:"error,omitempty"`
+	OK               bool            `json:"ok"`
+	ContextID        string          `json:"contextId,omitempty"`
+	ContextName      string          `json:"contextName,omitempty"`
+	SessionID        string          `json:"sessionId,omitempty"`
+	JobID            string          `json:"jobId,omitempty"`
+	State            string          `json:"state,omitempty"`
+	JobConditionCode int             `json:"jobConditionCode"`
+	Log              string          `json:"log,omitempty"`
+	Listing          string          `json:"listing,omitempty"`
+	Diagnostics      []sasDiagnostic `json:"diagnostics,omitempty"`
+	ArtifactDir      string          `json:"artifactDir,omitempty"`
+	Warnings         []string        `json:"warnings,omitempty"`
+	Error            string          `json:"error,omitempty"`
 }
 
 type casResult struct {
@@ -72,9 +74,12 @@ type cliIO struct {
 }
 
 type runOptions struct {
-	code string
-	file string
-	cfg  cliConfig
+	code          string
+	file          string
+	artifactDir   string
+	includeNotes  bool
+	failOnWarning bool
+	cfg           cliConfig
 }
 
 type casOptions struct {

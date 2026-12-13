@@ -5,7 +5,7 @@ Directory: examples/viya-cli
 
 ## Summary
 
-`viya-cli` is the Go-only agent-facing CLI example for SAS Viya workflows. It can run SAS code through Compute, discover CAS assets, use Viya Files, submit Job Execution jobs, inspect Visual Analytics reports, and run project workflow plans through one Compute session with one Compute job per SAS work item.
+`viya-cli` is the Go-only agent-facing CLI example for SAS Viya workflows. It can run SAS code through Compute, discover CAS assets, use Viya Files, submit Job Execution or Batch jobs, inspect Visual Analytics reports, reclaim Compute sessions, and run project workflow plans with controllable serial/parallel session strategies.
 
 ## Start here
 
@@ -15,41 +15,61 @@ Directory: examples/viya-cli
 - User workflow schema: `workflow-user.schema.json`
 - Example workflow files: `examples/workflow.yaml` and `examples/workflow.json`
 
+## Execution commands and boundaries
+
+- `run`: one synchronous Compute job in a transient session, with diagnostics and an optional artifact/QC bundle. Default for ad hoc code.
+- `workflow`: local YAML/JSON plan, one Compute job per step, serial and parallel groups, controllable session strategy.
+- `jobs`: Job Execution service; inline code, asynchronous, no file set or Compute session.
+- `batch`: Batch service; batch context + file set + uploaded program, isolated process, STDOUT/STDERR instead of a Compute session.
+- `viya-cli workflow` is not a SAS Studio/Viya-native flow or step object. It creates no Viya flow artifact.
+
 ## Workflow command
 
 - Validate a plan: `viya-cli workflow validate --file workflow.yaml -o json`
 - Run a plan: `viya-cli workflow run --file workflow.yaml -o json`
 - User config: `~/.viya-cli/workflow.yaml`, `~/.viya-cli/workflow.json`, or `--user-config path`
 - `contextId` and `contextName` can be defined in project workflow config or user workflow config. Project workflow values override user defaults.
-- Top-level `steps` run serially. A nested array inside `steps` runs its work items in parallel with a barrier before the next top-level step.
-- Each workflow run creates one Compute session. Each work item creates one Compute job in that session.
-- File-backed work items also inject `_SASPROGRAMFILE` and `_SASPROGRAMDIR` so SAS code can compute relative paths the same way as the SAS VS Code extension.
+- Top-level `steps` run serially. A nested array is a parallel group; a `parallel` object adds `maxParallel` and `sessionMode` per group.
+- `sessionMode`: `auto` (serial shared, parallel isolated), `shared` (one session, parallel groups serialized), `isolated` (fresh session per step).
+- `--session-mode`, `--max-parallel`, `--session-id`, and `--keep-session` control runtime behavior.
+- Each run records every session in `sessions` with role, kept/external, and deleted state.
+- File-backed work items also inject `_SASPROGRAMFILE` and `_SASPROGRAMDIR`.
+
+## Batch command
+
+- `viya-cli batch run --file program.sas --context-name "SAS Batch"`: create file set, upload, submit, wait, collect output, then delete the file set unless `--keep-file-set`.
+- `viya-cli batch submit --file-set fs-id --program program.sas --wait --include-output`
+- `viya-cli batch jobs|status|output|cancel|delete`
+- `viya-cli batch contexts|file-sets|files|file|servers|server`
+- Batch jobs do not share WORK tables or macros and are not interchangeable with Job Execution jobs.
 
 ## Runtime and sessions
 
-- `run` and `debug` execute one job; `debug` adds diagnostics/artifacts. Neither is an interactive breakpoint debugger or a local syntax dry-run.
+- `run` executes one job and returns structured diagnostics. It is not an interactive breakpoint debugger or a local syntax dry-run.
 - Each invocation creates a session by default and deletes it unless `--keep-session`.
 - `--session-id` reuses an existing session and never deletes it; use it for multi-chunk WORK/macro continuity.
-- `workflow` uses one session for serial steps and isolated sessions per parallel branch.
+- Reclaim kept or interrupted sessions: `viya-cli session list|get|delete|cleanup`.
+- `session cleanup` requires `--filter-name`, `--older-than`, or both.
 
-## Debug and artifacts
+## Artifacts
 
-- `viya-cli debug --file program.sas -o json` returns `diagnostics`, `log`, `listing`, `state`, and `jobConditionCode`.
-- `--artifact-dir` writes `program.sas`, `log.txt`, `listing.txt`, `result.json`, and `manifest.json`.
-- `manifest.json` records SHA-256 hashes and context/session/job IDs for traceability.
-- `--fail-on-warning` fails a clean-log gate.
+- `run`: `--artifact-dir` writes `program.sas`, `log.txt`, `listing.txt`, `result.json`, and `manifest.json` (`kind` is `run`).
+- `workflow run`: `--artifact-dir` writes `manifest.json`, `result.json`, a plan copy, and `steps/NN-name/{program,log,listing,result}`.
+- Manifests record SHA-256 hashes and context/session/job IDs.
+- `run --fail-on-warning` is a clean-log QC gate; `--include-notes` adds NOTE diagnostics.
 
 ## Agent skills
 
 - List: `viya-cli skills list`
 - Install: `viya-cli skills install --dir <skills-dir>`
-- The bundled `clinical-stats` skill covers clinical/regulatory safety, SDTM/ADaM/TLF work, and the debug/artifact loop.
+- The bundled `clinical-stats` skill covers clinical/regulatory safety, SDTM/ADaM/TLF work, and the run/artifact loop.
 
 ## Output contract
 
 - Text is for humans.
 - Use `-o json` for scripts and agents.
-- Workflow JSON includes `ok`, `name`, `contextId`, `contextName`, `sessionId`, `steps`, and `error` on failure.
+- Workflow JSON includes `ok`, `name`, `contextId`, `contextName`, `sessionId`, `sessions`, `steps`, `artifactDir`, and `error` on failure.
+- Batch commands return `{ "ok": true, "data": ... }` except `batch run`/`batch submit`, which return a flat job result with `ok`, `state`, `returnCode`, `fileSetId`, `output`, and `errors`.
 
 ## Safety
 

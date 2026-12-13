@@ -56,16 +56,20 @@ printf '%s\n' "proc contents data=sashelp.class; run;" | viya-cli run --file -
 
 Default output is console-friendly text. Use `-o json` when a script or agent
 needs structured output. In JSON output, check `ok` first. On success, use
-`listing` for report output and `log` for diagnostics. On failure, inspect
-`error`, `log`, `state`, and `jobConditionCode`.
+`listing` for report output, `log` for the full log, and `diagnostics` for
+ERROR/WARNING entries. On failure, inspect `error`, `diagnostics`, `log`,
+`state`, and `jobConditionCode`.
 
-## Debug and Artifacts
+## Run, Diagnostics, and Artifacts
 
-Use `debug` when an agent must review a program rather than just execute it:
+`run` returns ERROR/WARNING diagnostics (and NOTE lines with `--include-notes`)
+and can capture an auditable bundle:
 
 ```bash
-viya-cli debug --file ./program.sas -o json
-viya-cli debug --file ./program.sas --artifact-dir ./artifacts/run-001 -o json
+viya-cli run --file ./program.sas -o json
+viya-cli run --file ./program.sas --artifact-dir ./artifacts/run-001 -o json
+viya-cli run --code "data _null_; put 'check'; run;" --include-notes -o json
+viya-cli workflow run --file ./workflow.yaml --artifact-dir ./artifacts/wf-001 -o json
 ```
 
 JSON result fields:
@@ -75,17 +79,29 @@ JSON result fields:
 - `state`, `jobConditionCode`
 - `artifactDir` when requested
 
-Artifact bundle:
+Artifact bundle for `run`:
 
 ```text
 program.sas
 log.txt
 listing.txt
 result.json
-manifest.json
+manifest.json        # "kind": "run"
 ```
 
-`manifest.json` contains SHA-256 hashes and context/session/job IDs. Use
+Workflow bundle:
+
+```text
+manifest.json        # "kind": "workflow", sessions, step index
+result.json
+plan.yaml            # or plan.json
+steps/01-step/program.sas
+steps/01-step/log.txt
+steps/01-step/listing.txt
+steps/01-step/result.json
+```
+
+Manifests contain SHA-256 hashes and context/session/job IDs. Use
 `--fail-on-warning` for a clean-log QC gate.
 
 Install the bundled skill where the agent framework can discover it:
@@ -101,14 +117,28 @@ SDTM/ADaM/TLF guidance, and the artifact review loop.
 
 ## Runtime semantics
 
-- `run` and `debug` execute one SAS job. `debug` adds diagnostics/artifacts; it is
-  not an interactive breakpoint debugger and has no local syntax dry-run.
+- `run` executes one SAS job and returns structured log diagnostics. It is not an
+  interactive breakpoint debugger and has no local syntax dry-run.
 - A new Compute session is created per invocation and deleted unless
   `--keep-session`.
 - `--session-id` reuses an existing session; the CLI does not delete it. Use this
   to run multiple chunks against the same WORK tables and macros.
-- `workflow` uses one session for serial steps (one job per step) and an isolated
-  session per parallel branch. Parallel branches do not share WORK/macros.
+- `workflow` uses one Compute job per step. Session behavior follows
+  `sessionMode` / `--session-mode`:
+  - `auto` (default): serial steps share the workflow session; each parallel
+    branch gets an isolated session.
+  - `shared`: all steps share one session; parallel groups run one item at a time.
+  - `isolated`: every step, serial or parallel, gets its own session.
+  `--max-parallel` caps concurrency for isolated groups, and a `parallel` group
+  can override it with `parallel.maxParallel`. In `isolated` mode there is no
+  anchor session unless a step or group asks for `shared`, so `sessionId` may be
+  empty while `sessions` lists the per-step sessions.
+- `run` and `workflow` accept `--artifact-dir`. `run` writes `program.sas`,
+  `log.txt`, `listing.txt`, `result.json`, and `manifest.json`. `workflow` writes
+  `manifest.json`, `result.json`, a copy of the plan, and `steps/NN-name/`
+  bundles for each executed step.
+- Reclaim kept or interrupted sessions with `viya-cli session list|get|delete|
+  cleanup`. `cleanup` requires `--filter-name`, `--older-than`, or both.
 
 ## CAS Discovery
 
@@ -230,13 +260,72 @@ Prefer `viya-cli run` for immediate Compute execution with listing/log output.
 Use `viya-cli jobs submit` when the user asks for asynchronous Job Execution
 service behavior.
 
+## Batch Service
+
+Use `viya-cli batch` for the SAS Viya Batch service, where a SAS program runs as
+an isolated launcher process instead of inside a Compute session.
+
+Convenience path:
+
+```bash
+viya-cli batch run --file ./program.sas --context-name "SAS Batch" -o json
+viya-cli batch run --code "proc options; run;" --context-id batch-context-id --keep-file-set -o json
+```
+
+Inspect and manage jobs:
+
+```bash
+viya-cli batch jobs --limit 20
+viya-cli batch status --id batch-job-id
+viya-cli batch output --id batch-job-id
+viya-cli batch cancel --id batch-job-id
+viya-cli batch delete --id batch-job-id
+```
+
+Primitives for programs with companion files:
+
+```bash
+viya-cli batch contexts
+viya-cli batch file-set create --context-id batch-context-id
+viya-cli batch file upload --file-set fs-id --name program.sas --file ./program.sas
+viya-cli batch file upload --file-set fs-id --name input.csv --file ./input.csv
+viya-cli batch submit --file-set fs-id --program program.sas --wait --include-output
+viya-cli batch files --file-set fs-id
+viya-cli batch file download --file-set fs-id --name program.log --out ./program.log
+viya-cli batch file-set delete --id fs-id
+```
+
+`batch run` creates a file set, uploads the program, submits a job, waits, and
+collects STDOUT/STDERR. It keeps the job record, deletes the file set unless
+`--keep-file-set` is set, and keeps the file set when `--wait=false`.
+
+Batch vs. Job Execution: `jobs submit` accepts inline code and is managed by the
+Job Execution service. `batch` needs a batch context, file set, and uploaded
+program, and it cannot share WORK tables or macros between jobs. Do not present
+them as interchangeable.
+
+## Choosing an execution command
+
+- `run`: one synchronous Compute job with diagnostics and an optional
+  artifact/QC bundle; transient session. Default for ad hoc code.
+- `workflow`: local YAML/JSON plan, one Compute job per step, controllable serial
+  and parallel groups and session strategy.
+- `jobs`: Job Execution service; inline code, asynchronous service-managed job,
+  no Compute session.
+- `batch`: Batch service; batch context + file set + uploaded program, isolated
+  process, STDOUT/STDERR and files instead of a Compute session.
+
+`viya-cli workflow` is a local plan, not a SAS Studio/Viya-native flow or step
+object. Do not claim to create or modify Viya flow artifacts unless a dedicated
+API command exists.
+
 ## Workflow Plans
 
 Use `viya-cli workflow` when the user has multiple SAS files that should run as
-one Compute-based task. Serial steps run in a shared Compute session, while each
-parallel work item runs in its own Compute session to reduce code-domain
-conflicts. This still avoids the batch cold-start pattern where every isolated
-submission creates a fresh runtime pod across the whole workflow timeline.
+one Compute-based task. The default `auto` mode shares one Compute session for
+serial steps and gives each parallel branch its own session, reducing code-domain
+conflicts while avoiding cold starts for serial work. Use `shared` to force a
+single session, or `isolated` for strict per-step isolation.
 
 Validate a workflow before running it:
 
@@ -254,26 +343,36 @@ Workflow grammar:
 
 - Top-level `steps` array is serial.
 - A nested array inside `steps` is a parallel group.
-- A work item can define `name`, `file`/`work`/`path`, `code`, `log`, `listing`, and `variables`.
+- A `parallel` object controls per-group concurrency and sessions:
+  `parallel.steps`, `parallel.maxParallel`, `parallel.sessionMode`.
+- A work item can define `name`, `file`/`work`/`path`, `code`, `log`, `listing`,
+  and `variables`.
 - Relative SAS and artifact paths resolve from the workflow file directory.
 - `workflow.schema.json` and `workflow-user.schema.json` document the editable formats.
 - `contextId` and `contextName` can be set in either project workflow config or user workflow config. Project workflow values override user defaults.
+- `sessionMode` can be `auto`, `shared`, or `isolated`; set it on the workflow, in
+  `defaults`, on a serial step, or on a `parallel` group.
 
 Example:
 
 ```yaml
 version: 1
 name: quality-check
+sessionMode: auto
 defaults:
   contextName: SAS Job Execution compute context
   includeOutput: true
 steps:
   - name: prepare
     file: sas/prepare.sas
-  - - name: profile-customers
-      work: sas/profile_customers.sas
-    - name: profile-orders
-      work: sas/profile_orders.sas
+  - parallel:
+      maxParallel: 4
+      sessionMode: isolated
+      steps:
+        - name: profile-customers
+          work: sas/profile_customers.sas
+        - name: profile-orders
+          work: sas/profile_orders.sas
   - name: publish
     file: sas/publish.sas
 ```

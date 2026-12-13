@@ -27,11 +27,12 @@ It reads configuration from flags, environment variables, and
 	cmd.SetOut(ioStreams.stdout)
 	cmd.SetErr(ioStreams.stderr)
 	cmd.AddCommand(newRunCommand(ioStreams))
-	cmd.AddCommand(newDebugCommand(ioStreams))
 	cmd.AddCommand(newCASCommand(ioStreams))
 	cmd.AddCommand(newDataCommand(ioStreams))
 	cmd.AddCommand(newFilesCommand(ioStreams))
 	cmd.AddCommand(newJobsCommand(ioStreams))
+	cmd.AddCommand(newBatchCommand(ioStreams))
+	cmd.AddCommand(newSessionCommand(ioStreams))
 	cmd.AddCommand(newReportsCommand(ioStreams))
 	cmd.AddCommand(newSkillsCommand(ioStreams))
 	cmd.AddCommand(newWorkflowCommand(ioStreams))
@@ -49,10 +50,12 @@ func newRunCommand(ioStreams cliIO) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "run",
-		Short: "Execute SAS code in a Compute session",
+		Short: "Execute SAS code in a Compute session and return diagnostics",
 		Example: `  viya-cli run --code "data _null_; put 'hello'; run;"
   viya-cli run --file program.sas
-  viya-cli run --file - < program.sas`,
+  viya-cli run --file - < program.sas
+  viya-cli run --file program.sas --artifact-dir ./artifacts/run-001
+  viya-cli run --file program.sas --fail-on-warning -o json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runSAS(ioStreams, opts)
 		},
@@ -61,6 +64,9 @@ func newRunCommand(ioStreams cliIO) *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVar(&opts.code, "code", "", "SAS code to execute")
 	flags.StringVar(&opts.file, "file", "", "Path to a .sas file to execute, or - for stdin")
+	flags.StringVar(&opts.artifactDir, "artifact-dir", "", "Write program/log/listing/result/manifest artifacts to this directory")
+	flags.BoolVar(&opts.includeNotes, "include-notes", false, "Include NOTE lines in diagnostics")
+	flags.BoolVar(&opts.failOnWarning, "fail-on-warning", false, "Exit non-zero when the log contains warnings")
 	addConfigFlags(flags, &opts.cfg)
 	flags.StringVar(&opts.cfg.ContextID, "context-id", "", "Compute context ID")
 	flags.StringVar(&opts.cfg.ContextName, "context-name", "", "Compute context name")

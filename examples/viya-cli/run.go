@@ -51,19 +51,56 @@ func runSAS(ioStreams cliIO, opts *runOptions) error {
 	}
 	defer cancel()
 
+	// finish applies diagnostics/QC, writes the optional artifact bundle with the
+	// full log/listing, then renders the result. It is the single exit point once
+	// a job may have run, so failed runs still produce an auditable bundle.
+	logFetched := false
+	finish := func(result runResult) error {
+		diagnostics := parseSASDiagnostics(result.Log, opts.includeNotes)
+		result.Diagnostics = diagnostics
+		if opts.failOnWarning && result.OK {
+			if !logFetched {
+				result.OK = false
+				result.Error = "SAS log is unavailable; cannot evaluate warnings"
+			} else {
+				for _, diagnostic := range diagnostics {
+					if diagnostic.Severity == "warning" {
+						result.OK = false
+						result.Error = "SAS log contains warnings"
+						break
+					}
+				}
+			}
+		}
+		artifactDir, artifactErr := writeSASArtifacts(opts.artifactDir, "run", sasCode, result, diagnostics)
+		if artifactErr != nil {
+			result.OK = false
+			result.Error = artifactErr.Error()
+		}
+		result.ArtifactDir = artifactDir
+		if !cfg.IncludeOutput {
+			result.Log = ""
+			result.Listing = ""
+		}
+		if !result.OK {
+			return writeFailure(ioStreams.stdout, cfg.Output, result)
+		}
+		return writeRunOutput(ioStreams.stdout, cfg.Output, result)
+	}
+
 	contextID, contextName := "", ""
 	sessionID := cfg.SessionID
 	if sessionID == "" {
 		contextID, contextName, err = resolveComputeContext(ctx, client, cfg)
 		if err != nil {
-			return writeFailure(ioStreams.stdout, opts.cfg.Output, runResult{Error: err.Error()})
+			return finish(runResult{ContextID: contextID, ContextName: contextName, Error: err.Error()})
 		}
 
 		session, err := client.CreateComputeSession(ctx, contextID, viya.CreateComputeSessionRequest{
 			Name: fmt.Sprintf("viya-cli-%d", time.Now().Unix()),
 		})
 		if err != nil {
-			return writeFailure(ioStreams.stdout, opts.cfg.Output, runResult{ContextID: contextID, ContextName: contextName, Error: err.Error()})
+			return finish(runResult{ContextID: contextID, ContextName: contextName, Error: err.Error()})
 		}
 		sessionID = session.ID
 
@@ -88,7 +125,7 @@ func runSAS(ioStreams cliIO, opts *runOptions) error {
 	})
 	if err != nil {
 		result.Error = err.Error()
-		return writeFailure(ioStreams.stdout, opts.cfg.Output, result)
+		return finish(result)
 	}
 	result.JobID = job.ID
 
@@ -96,7 +133,7 @@ func runSAS(ioStreams cliIO, opts *runOptions) error {
 	if err != nil {
 		result.State = state
 		result.Error = err.Error()
-		return writeFailure(ioStreams.stdout, opts.cfg.Output, result)
+		return finish(result)
 	}
 	result.State = state
 
@@ -105,10 +142,14 @@ func runSAS(ioStreams cliIO, opts *runOptions) error {
 		result.JobConditionCode = jobInfo.JobConditionCode
 	}
 
-	if cfg.IncludeOutput {
+	// Artifacts and the --fail-on-warning QC gate need the full log even when the
+	// caller asked to hide output from the JSON response.
+	if cfg.IncludeOutput || opts.artifactDir != "" || opts.failOnWarning {
 		result.Log, err = client.GetComputeJobLogText(ctx, sessionID, job.ID)
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("get log: %v", err))
+		} else {
+			logFetched = true
 		}
 		result.Listing, err = client.GetComputeJobListingText(ctx, sessionID, job.ID)
 		if err != nil {
@@ -119,10 +160,9 @@ func runSAS(ioStreams cliIO, opts *runOptions) error {
 	result.OK = state == "completed"
 	if !result.OK {
 		result.Error = fmt.Sprintf("compute job finished with state %q", state)
-		return writeFailure(ioStreams.stdout, opts.cfg.Output, result)
 	}
 
-	return writeRunOutput(ioStreams.stdout, cfg.Output, result)
+	return finish(result)
 }
 
 func readCode(code string, file string, stdin io.Reader) (string, error) {

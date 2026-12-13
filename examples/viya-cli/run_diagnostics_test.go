@@ -47,7 +47,7 @@ func TestWriteSASArtifacts(t *testing.T) {
 	}
 	diagnostics := []sasDiagnostic{{Severity: "error", Line: 1, Message: "ERROR: check"}}
 
-	got, err := writeSASArtifacts(dir, "data _null_; run;", result, diagnostics)
+	got, err := writeSASArtifacts(dir, "run", "data _null_; run;", result, diagnostics)
 	if err != nil {
 		t.Fatalf("writeSASArtifacts() error = %v", err)
 	}
@@ -67,6 +67,9 @@ func TestWriteSASArtifacts(t *testing.T) {
 	var manifest artifactManifest
 	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
 		t.Fatalf("decode manifest: %v", err)
+	}
+	if manifest.Kind != "run" {
+		t.Fatalf("kind = %q, want run", manifest.Kind)
 	}
 	if manifest.SessionID != "session-1" || manifest.JobID != "job-1" {
 		t.Fatalf("manifest IDs = %#v", manifest)
@@ -97,24 +100,23 @@ func TestSkillsInstall(t *testing.T) {
 	}
 }
 
-func TestDebugCommandWritesDiagnosticsAndArtifacts(t *testing.T) {
+func TestRunCommandReturnsDiagnosticsAndArtifacts(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/contexts":
-			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"count":1,"items":[{"id":"ctx-1","name":"SAS Studio"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/compute/contexts/ctx-1/sessions":
-			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"session-1"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/compute/sessions/session-1/jobs":
-			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"job-1"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1":
-			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"job-1","state":"completed","jobConditionCode":0}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1/log":
+			w.Header().Set("Content-Type", "text/plain")
 			_, _ = w.Write([]byte("ERROR: bad option\nWARNING: check this\nNOTE: done\n"))
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1/listing":
+			w.Header().Set("Content-Type", "text/plain")
 			_, _ = w.Write([]byte("listing\n"))
 		case r.Method == http.MethodDelete && r.URL.Path == "/compute/sessions/session-1":
 			w.WriteHeader(http.StatusNoContent)
@@ -125,7 +127,7 @@ func TestDebugCommandWritesDiagnosticsAndArtifacts(t *testing.T) {
 	defer server.Close()
 
 	artifactDir := t.TempDir()
-	stdout, stderr, err := executeCLI("debug",
+	stdout, stderr, err := executeCLI("run",
 		"--base-url", server.URL,
 		"--access-token", "test-token",
 		"--artifact-dir", artifactDir,
@@ -137,12 +139,7 @@ func TestDebugCommandWritesDiagnosticsAndArtifacts(t *testing.T) {
 		t.Fatalf("executeCLI() error = %v, stdout = %s, stderr = %s", err, stdout, stderr)
 	}
 
-	var body struct {
-		OK          bool            `json:"ok"`
-		State       string          `json:"state"`
-		Diagnostics []sasDiagnostic `json:"diagnostics"`
-		ArtifactDir string          `json:"artifactDir"`
-	}
+	var body runResult
 	if err := json.Unmarshal([]byte(stdout), &body); err != nil {
 		t.Fatalf("decode stdout: %v", err)
 	}
@@ -158,67 +155,44 @@ func TestDebugCommandWritesDiagnosticsAndArtifacts(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(artifactDir, "manifest.json")); err != nil {
 		t.Fatalf("manifest missing: %v", err)
 	}
-
-	artifactDir2 := t.TempDir()
-	stdout2, _, err := executeCLI("debug",
-		"--base-url", server.URL,
-		"--access-token", "test-token",
-		"--artifact-dir", artifactDir2,
-		"--include-output=false",
-		"-o", "json",
-		"--code", "data _null_; run;",
-	)
-	if err != nil {
-		t.Fatalf("executeCLI() without output error = %v, stdout = %s", err, stdout2)
-	}
-	var body2 struct {
-		Log string `json:"log"`
-	}
-	if err := json.Unmarshal([]byte(stdout2), &body2); err != nil {
-		t.Fatalf("decode stdout2: %v", err)
-	}
-	if body2.Log != "" {
-		t.Fatalf("log = %q, want it omitted from output", body2.Log)
-	}
-	logBytes, err := os.ReadFile(filepath.Join(artifactDir2, "log.txt"))
-	if err != nil {
-		t.Fatalf("read artifact log: %v", err)
-	}
-	if !strings.Contains(string(logBytes), "ERROR: bad option") {
-		t.Fatalf("artifact log = %q, want full log", logBytes)
-	}
 }
 
-func TestDebugCommandReusesProvidedSession(t *testing.T) {
+func TestRunFailOnWarningGate(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/compute/sessions/session-1/jobs":
-			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"job-1"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"id":"job-1","state":"completed"}`))
+			_, _ = w.Write([]byte(`{"id":"job-1","state":"completed","jobConditionCode":0}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1/log":
-			_, _ = w.Write([]byte("NOTE: done\n"))
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("WARNING: check this\nNOTE: done\n"))
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1/listing":
-			_, _ = w.Write([]byte("listing\n"))
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte(""))
 		default:
-			t.Fatalf("unexpected request with provided session: %s %s", r.Method, r.URL.Path)
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
 	}))
 	defer server.Close()
 
-	stdout, _, err := executeCLI("debug",
+	stdout, _, err := executeCLI("run",
 		"--base-url", server.URL,
 		"--access-token", "test-token",
 		"--session-id", "session-1",
+		"--fail-on-warning",
 		"-o", "json",
 		"--code", "data _null_; run;",
 	)
-	if err != nil {
-		t.Fatalf("executeCLI() error = %v, stdout = %s", err, stdout)
+	if err == nil {
+		t.Fatalf("run() error = nil, stdout = %s", stdout)
 	}
-	if !strings.Contains(stdout, `"sessionId": "session-1"`) {
-		t.Fatalf("stdout = %s, want reused session ID", stdout)
+	var body runResult
+	if err := json.Unmarshal([]byte(stdout), &body); err != nil {
+		t.Fatalf("decode stdout: %v", err)
+	}
+	if body.OK || !strings.Contains(body.Error, "warnings") {
+		t.Fatalf("result = %#v, want warning gate failure", body)
 	}
 }

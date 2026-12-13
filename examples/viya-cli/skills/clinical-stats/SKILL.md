@@ -1,6 +1,6 @@
 ---
 name: clinical-stats
-description: Run, debug, and audit SAS clinical statistical programs on SAS Viya with viya-cli. Use for SDTM/ADaM checks, TLF generation, log review, and reproducible submission artifacts.
+description: Run and audit SAS clinical statistical programs on SAS Viya with viya-cli. Use for SDTM/ADaM checks, TLF generation, log review, and reproducible submission artifacts.
 ---
 
 # Clinical Statistics with viya-cli
@@ -29,23 +29,23 @@ cd examples/viya-cli
 go install .
 
 viya-cli --help
-viya-cli debug --help
+viya-cli run --help
 ```
 
 Configuration comes from flags, environment variables, or
 `~/.sas/config.json` and `~/.sas/credentials.json`. Prefer an access token from
 a secret manager over command-line credentials.
 
-## Run and debug a program
+## Run and audit a program
 
 ```bash
-viya-cli debug --file program.sas -o json --artifact-dir ./artifacts/run-001
+viya-cli run --file program.sas -o json --artifact-dir ./artifacts/run-001
 ```
 
 For an inline check:
 
 ```bash
-viya-cli debug \
+viya-cli run \
   --code "proc print data=sashelp.class(obs=5); run;" \
   --include-notes -o json
 ```
@@ -79,7 +79,7 @@ count. Archive the whole directory; do not edit archived logs.
 A typical submission-oriented loop:
 
 1. Write or generate the SAS program.
-2. Run `viya-cli debug --file ... --artifact-dir ... -o json`.
+2. Run `viya-cli run --file ... --artifact-dir ... -o json`.
 3. Inspect diagnostics and condition code.
 4. Fix the program; rerun into a new artifact directory.
 5. Record the accepted artifact directory in the study's QC record.

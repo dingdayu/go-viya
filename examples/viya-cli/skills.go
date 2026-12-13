@@ -21,7 +21,7 @@ type embeddedSkill struct {
 var embeddedSkills = []embeddedSkill{
 	{
 		Name:        "clinical-stats",
-		Description: "Run and debug SAS clinical statistical programs with auditable artifacts.",
+		Description: "Run and audit SAS clinical statistical programs with auditable artifacts.",
 		Content:     clinicalStatsSkill,
 	},
 }

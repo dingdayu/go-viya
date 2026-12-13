@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dingdayu/go-viya/main/examples/viya-cli/workflow.schema.json",
   "title": "viya-cli workflow",
-  "description": "Project-level workflow plan for viya-cli workflow run. Top-level steps run serially; one nested array runs its child work items in parallel.",
+  "description": "Project-level workflow plan for viya-cli workflow run. Top-level steps run serially; one nested array or one parallel object runs its child work items in parallel.",
   "type": "object",
   "additionalProperties": false,
   "required": ["steps"],
@@ -23,7 +23,11 @@
     "maxParallel": {
       "type": "integer",
       "minimum": 1,
-      "description": "Maximum number of parallel work items to run inside a nested array."
+      "description": "Default maximum number of parallel work items to run inside a parallel group."
+    },
+    "sessionMode": {
+      "$ref": "#/$defs/sessionMode",
+      "description": "Compute session strategy. auto shares one session for serial steps and isolates each parallel branch; shared forces everything into one session and serializes parallel groups; isolated gives every step its own session."
     },
     "contextId": {
       "type": "string",
@@ -39,7 +43,7 @@
     },
     "keepSession": {
       "type": "boolean",
-      "description": "Keep the Compute session after the workflow completes."
+      "description": "Keep every Compute session created by the workflow."
     },
     "defaults": {
       "type": "object",
@@ -47,6 +51,7 @@
       "properties": {
         "contextId": { "type": "string" },
         "contextName": { "type": "string" },
+        "sessionMode": { "$ref": "#/$defs/sessionMode" },
         "includeOutput": { "type": "boolean" },
         "keepSession": { "type": "boolean" }
       }
@@ -61,12 +66,17 @@
             "type": "array",
             "minItems": 1,
             "items": { "$ref": "#/$defs/work" }
-          }
+          },
+          { "$ref": "#/$defs/parallelGroup" }
         ]
       }
     }
   },
   "$defs": {
+    "sessionMode": {
+      "type": "string",
+      "enum": ["auto", "shared", "isolated"]
+    },
     "work": {
       "type": "object",
       "additionalProperties": false,
@@ -108,10 +118,42 @@
           "type": "string",
           "description": "Optional path for saving this job's listing text."
         },
+        "sessionMode": {
+          "$ref": "#/$defs/sessionMode",
+          "description": "Serial-step session override. Do not set it on work items inside a parallel group; set sessionMode on the group instead."
+        },
         "variables": {
           "type": "object",
           "additionalProperties": { "type": "string" },
           "description": "Non-secret string variables passed to Compute job variables and SAS macro variables."
+        }
+      }
+    },
+    "parallelGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parallel"],
+      "properties": {
+        "parallel": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["steps"],
+          "properties": {
+            "steps": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/work" }
+            },
+            "maxParallel": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Maximum concurrent work items for this group. Ignored when sessionMode is shared."
+            },
+            "sessionMode": {
+              "$ref": "#/$defs/sessionMode",
+              "description": "Session strategy for this group. shared requires maxParallel 1."
+            }
+          }
         }
       }
     }

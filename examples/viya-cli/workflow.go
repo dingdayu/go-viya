@@ -19,18 +19,28 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const defaultWorkflowMaxParallel = 2
+const (
+	defaultWorkflowMaxParallel = 2
+
+	workflowSessionAuto     = "auto"
+	workflowSessionShared   = "shared"
+	workflowSessionIsolated = "isolated"
+)
 
 type workflowOptions struct {
 	cfg            cliConfig
 	userConfigFile string
 	maxParallel    int
+	sessionMode    string
+	sessionID      string
+	artifactDir    string
 }
 
 type workflowFlagOverrides struct {
 	includeOutput bool
 	keepSession   bool
 	maxParallel   bool
+	sessionMode   bool
 	contextID     bool
 	contextName   bool
 }
@@ -48,6 +58,7 @@ type workflowProjectConfig struct {
 	Version     int                     `json:"version,omitempty" yaml:"version,omitempty"`
 	Name        string                  `json:"name,omitempty" yaml:"name,omitempty"`
 	MaxParallel int                     `json:"maxParallel,omitempty" yaml:"maxParallel,omitempty"`
+	SessionMode string                  `json:"sessionMode,omitempty" yaml:"sessionMode,omitempty"`
 	Defaults    workflowProjectDefaults `json:"defaults" yaml:"defaults"`
 	Steps       any                     `json:"steps" yaml:"steps"`
 }
@@ -55,6 +66,7 @@ type workflowProjectConfig struct {
 type workflowProjectDefaults struct {
 	ContextID     string `json:"contextId,omitempty" yaml:"contextId,omitempty"`
 	ContextName   string `json:"contextName,omitempty" yaml:"contextName,omitempty"`
+	SessionMode   string `json:"sessionMode,omitempty" yaml:"sessionMode,omitempty"`
 	IncludeOutput *bool  `json:"includeOutput,omitempty" yaml:"includeOutput,omitempty"`
 	KeepSession   *bool  `json:"keepSession,omitempty" yaml:"keepSession,omitempty"`
 }
@@ -68,24 +80,28 @@ type workflowStepNode struct {
 }
 
 type workflowParallelNode struct {
-	Steps []workflowStep
+	Steps       []workflowStep
+	MaxParallel int
+	SessionMode string
 }
 
 func (workflowStepNode) isWorkflowNode()     {}
 func (workflowParallelNode) isWorkflowNode() {}
 
 type workflowStep struct {
-	Name      string
-	File      string
-	Code      string
-	Log       string
-	Listing   string
-	Variables map[string]string
+	Name        string
+	File        string
+	Code        string
+	Log         string
+	Listing     string
+	SessionMode string
+	Variables   map[string]string
 }
 
 type workflowDocument struct {
 	Path        string
 	Dir         string
+	Raw         []byte
 	Config      workflowProjectConfig
 	Nodes       []workflowNode
 	User        workflowUserConfig
@@ -93,15 +109,29 @@ type workflowDocument struct {
 }
 
 type workflowRunResult struct {
-	OK          bool                 `json:"ok"`
-	Name        string               `json:"name,omitempty"`
-	Path        string               `json:"path,omitempty"`
-	ContextID   string               `json:"contextId,omitempty"`
-	ContextName string               `json:"contextName,omitempty"`
-	SessionID   string               `json:"sessionId,omitempty"`
-	Steps       []workflowNodeResult `json:"steps,omitempty"`
-	Warnings    []string             `json:"warnings,omitempty"`
-	Error       string               `json:"error,omitempty"`
+	OK          bool                  `json:"ok"`
+	Name        string                `json:"name,omitempty"`
+	Path        string                `json:"path,omitempty"`
+	ContextID   string                `json:"contextId,omitempty"`
+	ContextName string                `json:"contextName,omitempty"`
+	SessionID   string                `json:"sessionId,omitempty"`
+	Sessions    []workflowSessionInfo `json:"sessions,omitempty"`
+	Steps       []workflowNodeResult  `json:"steps,omitempty"`
+	ArtifactDir string                `json:"artifactDir,omitempty"`
+	Warnings    []string              `json:"warnings,omitempty"`
+	Error       string                `json:"error,omitempty"`
+}
+
+// workflowSessionInfo records every Compute session a workflow touched so the
+// caller can audit or reclaim it later.
+type workflowSessionInfo struct {
+	ID       string `json:"id"`
+	Name     string `json:"name,omitempty"`
+	Role     string `json:"role,omitempty"`
+	Kept     bool   `json:"kept,omitempty"`
+	External bool   `json:"external,omitempty"`
+	Deleted  bool   `json:"deleted,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 type workflowNodeResult struct {
@@ -118,6 +148,11 @@ type workflowNodeResult struct {
 	Warnings         []string             `json:"warnings,omitempty"`
 	Error            string               `json:"error,omitempty"`
 	Children         []workflowNodeResult `json:"children,omitempty"`
+
+	// Internal payloads used only when writing an artifact bundle.
+	Program     string `json:"-"`
+	LogText     string `json:"-"`
+	ListingText string `json:"-"`
 }
 
 func newWorkflowCommand(ioStreams cliIO) *cobra.Command {
@@ -127,6 +162,7 @@ func newWorkflowCommand(ioStreams cliIO) *cobra.Command {
 			PollInterval: 2 * time.Second,
 		},
 		maxParallel: defaultWorkflowMaxParallel,
+		sessionMode: workflowSessionAuto,
 	}
 
 	cmd := &cobra.Command{
@@ -140,6 +176,8 @@ func newWorkflowCommand(ioStreams cliIO) *cobra.Command {
 	cmd.PersistentFlags().BoolVar(&opts.cfg.KeepSession, "keep-session", opts.cfg.KeepSession, "Keep the Compute session after the workflow completes")
 	cmd.PersistentFlags().BoolVar(&opts.cfg.IncludeOutput, "include-output", opts.cfg.IncludeOutput, "Include log and listing text in JSON output")
 	cmd.PersistentFlags().IntVar(&opts.maxParallel, "max-parallel", opts.maxParallel, "Maximum workflow steps to run at once inside a parallel group")
+	cmd.PersistentFlags().StringVar(&opts.sessionMode, "session-mode", opts.sessionMode, "Compute session strategy: auto, shared, or isolated")
+	cmd.PersistentFlags().StringVar(&opts.sessionID, "session-id", "", "Reuse an existing Compute session as the shared workflow session; it is not deleted")
 	cmd.PersistentFlags().StringVar(&opts.userConfigFile, "user-config", "", "Path to a workflow user config file")
 
 	cmd.AddCommand(newWorkflowRunCommand(ioStreams, opts))
@@ -163,6 +201,7 @@ func newWorkflowRunCommand(ioStreams cliIO, opts *workflowOptions) *cobra.Comman
 				includeOutput: cmd.Flag("include-output").Changed,
 				keepSession:   cmd.Flag("keep-session").Changed,
 				maxParallel:   cmd.Flag("max-parallel").Changed,
+				sessionMode:   cmd.Flag("session-mode").Changed,
 				contextID:     cmd.Flag("context-id").Changed,
 				contextName:   cmd.Flag("context-name").Changed,
 			}
@@ -174,6 +213,7 @@ func newWorkflowRunCommand(ioStreams cliIO, opts *workflowOptions) *cobra.Comman
 		},
 	}
 	cmd.Flags().StringVar(&file, "file", "", "Path to a workflow file in JSON or YAML format")
+	cmd.Flags().StringVar(&opts.artifactDir, "artifact-dir", "", "Write the plan, result, manifest, and per-step program/log/listing artifacts to this directory")
 	return cmd
 }
 
@@ -224,6 +264,11 @@ func runWorkflow(ioStreams cliIO, opts workflowOptions, file string, overrides w
 		cfg.KeepSession = *doc.Config.Defaults.KeepSession
 	}
 
+	sessionMode, err := resolveWorkflowSessionMode(opts.sessionMode, overrides.sessionMode, doc.Config.SessionMode)
+	if err != nil {
+		return workflowRunResult{Error: err.Error()}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{Error: err.Error()})
+	}
+
 	maxParallel := opts.maxParallel
 	if maxParallel <= 0 {
 		return workflowRunResult{Error: "--max-parallel must be at least 1"}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{Error: "--max-parallel must be at least 1"})
@@ -247,16 +292,18 @@ func runWorkflow(ioStreams cliIO, opts workflowOptions, file string, overrides w
 	if sessionName == "" {
 		sessionName = fmt.Sprintf("viya-cli-workflow-%d", time.Now().Unix())
 	}
-	sessionReq := viya.CreateComputeSessionRequest{
-		Version: 3,
-		Name:    sessionName,
-	}
-	if autoexec := strings.TrimSpace(userConfig.Autoexec); autoexec != "" {
-		sessionReq.Environment = &viya.ComputeEnvironment{InitCode: splitCodeLines(autoexec)}
-	}
-	session, err := client.CreateComputeSession(ctx, contextID, sessionReq)
-	if err != nil {
-		return workflowRunResult{ContextID: contextID, ContextName: contextName, Error: err.Error()}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{ContextID: contextID, ContextName: contextName, Error: err.Error()})
+
+	registry := newWorkflowSessionRegistry(client, cfg.KeepSession)
+	var sharedSession workflowSessionInfo
+	if opts.sessionID != "" {
+		sharedSession = registry.adopt(opts.sessionID, "workflow")
+	} else if sessionMode != workflowSessionIsolated || workflowNeedsSharedSession(doc.Nodes) {
+		// auto and shared need an anchor session for serial steps. isolated only
+		// creates one when a step or group explicitly asks for a shared session.
+		sharedSession, err = registry.create(ctx, contextID, sessionName, "workflow", workflowSessionEnvironment(userConfig))
+		if err != nil {
+			return workflowRunResult{ContextID: contextID, ContextName: contextName, Error: err.Error()}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{ContextID: contextID, ContextName: contextName, Error: err.Error()})
+		}
 	}
 
 	result := workflowRunResult{
@@ -265,15 +312,7 @@ func runWorkflow(ioStreams cliIO, opts workflowOptions, file string, overrides w
 		Path:        doc.Path,
 		ContextID:   contextID,
 		ContextName: contextName,
-		SessionID:   session.ID,
-	}
-
-	if !cfg.KeepSession {
-		defer func() {
-			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cleanupCancel()
-			_ = client.DeleteComputeSession(cleanupCtx, session.ID)
-		}()
+		SessionID:   sharedSession.ID,
 	}
 
 	runner := workflowRunner{
@@ -284,18 +323,183 @@ func runWorkflow(ioStreams cliIO, opts workflowOptions, file string, overrides w
 		userConfig:  userConfig,
 		contextID:   contextID,
 		sessionName: sessionName,
-		sessionID:   session.ID,
+		sessionID:   sharedSession.ID,
+		sessionMode: sessionMode,
 		maxParallel: maxParallel,
+		artifactDir: opts.artifactDir,
+		registry:    registry,
 	}
-	steps, err := runner.run(ctx, doc.Nodes)
+	steps, runErr := runner.run(ctx, doc.Nodes)
 	result.Steps = steps
-	if err != nil {
+
+	// Reclaim every session this run created before writing the result so the
+	// output and manifest show the final session state. Caller-provided
+	// sessions and --keep-session sessions are never deleted.
+	result.Warnings = append(result.Warnings, registry.cleanup()...)
+	result.Sessions = registry.infos()
+
+	if runErr != nil {
 		result.OK = false
-		result.Error = err.Error()
+		result.Error = runErr.Error()
+	}
+	if opts.artifactDir != "" {
+		artifactDir, artifactErr := writeWorkflowArtifacts(opts.artifactDir, doc.Path, doc.Raw, result)
+		if artifactErr != nil {
+			result.OK = false
+			if result.Error == "" {
+				result.Error = artifactErr.Error()
+			} else {
+				result.Error = result.Error + "; " + artifactErr.Error()
+			}
+		} else {
+			result.ArtifactDir = artifactDir
+		}
+	}
+	if !result.OK {
 		return result, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, result)
 	}
 
 	return result, nil
+}
+
+type workflowSessionRegistry struct {
+	client   *viya.Client
+	keep     bool
+	mu       sync.Mutex
+	seq      int
+	sessions []workflowSessionInfo
+}
+
+func newWorkflowSessionRegistry(client *viya.Client, keep bool) *workflowSessionRegistry {
+	return &workflowSessionRegistry{client: client, keep: keep}
+}
+
+// adopt records a caller-provided session. It is never deleted by the CLI.
+func (r *workflowSessionRegistry) adopt(id string, role string) workflowSessionInfo {
+	info := workflowSessionInfo{ID: id, Role: role, Kept: true, External: true}
+	r.mu.Lock()
+	r.sessions = append(r.sessions, info)
+	r.mu.Unlock()
+	return info
+}
+
+func (r *workflowSessionRegistry) create(ctx context.Context, contextID string, name string, role string, environment *viya.ComputeEnvironment) (workflowSessionInfo, error) {
+	session, err := r.client.CreateComputeSession(ctx, contextID, viya.CreateComputeSessionRequest{
+		Version:     3,
+		Name:        name,
+		Environment: environment,
+	})
+	if err != nil {
+		return workflowSessionInfo{}, err
+	}
+	info := workflowSessionInfo{ID: session.ID, Name: session.Name, Role: role, Kept: r.keep}
+	if info.Name == "" {
+		info.Name = name
+	}
+	r.mu.Lock()
+	r.sessions = append(r.sessions, info)
+	r.mu.Unlock()
+	return info, nil
+}
+
+func (r *workflowSessionRegistry) nextName(base string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seq++
+	return fmt.Sprintf("%s-%d", base, r.seq)
+}
+
+func (r *workflowSessionRegistry) infos() []workflowSessionInfo {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]workflowSessionInfo(nil), r.sessions...)
+}
+
+// cleanup deletes sessions created by this run unless they were intentionally
+// kept or adopted from the caller. It returns warnings for failed deletes.
+func (r *workflowSessionRegistry) cleanup() []string {
+	r.mu.Lock()
+	sessions := r.sessions
+	r.mu.Unlock()
+
+	var warnings []string
+	for i := range sessions {
+		info := &sessions[i]
+		if info.External || info.Kept || info.Deleted {
+			continue
+		}
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err := r.client.DeleteComputeSession(cleanupCtx, info.ID)
+		cleanupCancel()
+		if err != nil {
+			info.Error = err.Error()
+			warnings = append(warnings, fmt.Sprintf("delete session %s: %v", info.ID, err))
+			continue
+		}
+		info.Deleted = true
+	}
+	return warnings
+}
+
+func workflowSessionEnvironment(userConfig workflowUserConfig) *viya.ComputeEnvironment {
+	if autoexec := strings.TrimSpace(userConfig.Autoexec); autoexec != "" {
+		return &viya.ComputeEnvironment{InitCode: splitCodeLines(autoexec)}
+	}
+	return nil
+}
+
+func resolveWorkflowSessionMode(cliValue string, cliSet bool, configValue string) (string, error) {
+	if cliSet {
+		return normalizeWorkflowSessionMode(cliValue)
+	}
+	if configValue != "" {
+		return normalizeWorkflowSessionMode(configValue)
+	}
+	return workflowSessionAuto, nil
+}
+
+func normalizeWorkflowSessionMode(value string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", workflowSessionAuto:
+		return workflowSessionAuto, nil
+	case workflowSessionShared:
+		return workflowSessionShared, nil
+	case workflowSessionIsolated:
+		return workflowSessionIsolated, nil
+	default:
+		return "", fmt.Errorf("session mode %q is not supported; use auto, shared, or isolated", value)
+	}
+}
+
+// effectiveWorkflowSessionMode resolves a step or group override. auto picks
+// autoDefault, which is shared for serial steps and isolated for parallel work.
+func effectiveWorkflowSessionMode(workflowMode string, override string, autoDefault string) string {
+	if override != "" {
+		return override
+	}
+	if workflowMode == "" || workflowMode == workflowSessionAuto {
+		return autoDefault
+	}
+	return workflowMode
+}
+
+// workflowNeedsSharedSession reports whether any top-level step or parallel
+// group explicitly asks for the shared session. It matters in isolated mode,
+// where the workflow otherwise does not create an anchor session.
+func workflowNeedsSharedSession(nodes []workflowNode) bool {
+	for _, node := range nodes {
+		switch n := node.(type) {
+		case workflowStepNode:
+			if n.Step.SessionMode == workflowSessionShared {
+				return true
+			}
+		case workflowParallelNode:
+			if n.SessionMode == workflowSessionShared {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type computeJobOptions struct {
@@ -347,7 +551,10 @@ type workflowRunner struct {
 	contextID   string
 	sessionName string
 	sessionID   string
+	sessionMode string
 	maxParallel int
+	artifactDir string
+	registry    *workflowSessionRegistry
 }
 
 func (r workflowRunner) run(ctx context.Context, nodes []workflowNode) ([]workflowNodeResult, error) {
@@ -355,13 +562,19 @@ func (r workflowRunner) run(ctx context.Context, nodes []workflowNode) ([]workfl
 	for _, node := range nodes {
 		switch n := node.(type) {
 		case workflowStepNode:
-			stepResult, err := r.runStep(ctx, n.Step, r.sessionID)
+			sessionID, err := r.stepSessionID(ctx, n.Step)
+			if err != nil {
+				stepResult := workflowNodeResult{Kind: "step", Name: stepDisplayName(n.Step, 0), File: n.Step.File, Error: err.Error()}
+				results = append(results, stepResult)
+				return results, err
+			}
+			stepResult, err := r.runStep(ctx, n.Step, sessionID)
 			results = append(results, stepResult)
 			if err != nil {
 				return results, err
 			}
 		case workflowParallelNode:
-			parallelResult, err := r.runParallelGroup(ctx, n.Steps)
+			parallelResult, err := r.runParallelGroup(ctx, n)
 			results = append(results, parallelResult)
 			if err != nil {
 				return results, err
@@ -373,21 +586,58 @@ func (r workflowRunner) run(ctx context.Context, nodes []workflowNode) ([]workfl
 	return results, nil
 }
 
-func (r workflowRunner) runParallelGroup(ctx context.Context, steps []workflowStep) (workflowNodeResult, error) {
-	groupCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+// stepSessionID picks the session for one serial step. auto keeps serial steps
+// in the shared workflow session; isolated gives each step a fresh session.
+func (r workflowRunner) stepSessionID(ctx context.Context, step workflowStep) (string, error) {
+	mode := effectiveWorkflowSessionMode(r.sessionMode, step.SessionMode, workflowSessionShared)
+	if mode != workflowSessionIsolated {
+		return r.sessionID, nil
+	}
+	info, err := r.registry.create(ctx, r.contextID, r.registry.nextName(r.sessionName), "step", workflowSessionEnvironment(r.userConfig))
+	if err != nil {
+		return "", err
+	}
+	return info.ID, nil
+}
 
-	results := make([]workflowNodeResult, len(steps))
-	maxParallel := r.maxParallel
+func (r workflowRunner) runParallelGroup(ctx context.Context, node workflowParallelNode) (workflowNodeResult, error) {
+	groupMode := effectiveWorkflowSessionMode(r.sessionMode, node.SessionMode, workflowSessionIsolated)
+	maxParallel := node.MaxParallel
+	if maxParallel <= 0 {
+		maxParallel = r.maxParallel
+	}
 	if maxParallel <= 0 {
 		maxParallel = defaultWorkflowMaxParallel
 	}
+	result := workflowNodeResult{Kind: "parallel"}
+
+	// A shared group must run one item at a time: concurrent jobs in one Compute
+	// session would interleave WORK tables and macro state.
+	if groupMode == workflowSessionShared {
+		if maxParallel > 1 {
+			result.Warnings = append(result.Warnings, "session mode shared serializes this parallel group; maxParallel is ignored")
+		}
+		for _, step := range node.Steps {
+			stepResult, err := r.runStep(ctx, step, r.sessionID)
+			result.Children = append(result.Children, stepResult)
+			if err != nil {
+				result.Error = err.Error()
+				return result, err
+			}
+		}
+		return result, nil
+	}
+
+	groupCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	results := make([]workflowNodeResult, len(node.Steps))
 	sem := make(chan struct{}, maxParallel)
 	var wg sync.WaitGroup
 	var once sync.Once
 	var firstErr error
 
-	for i, step := range steps {
+	for i, step := range node.Steps {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -399,16 +649,7 @@ func (r workflowRunner) runParallelGroup(ctx context.Context, steps []workflowSt
 			}
 			defer func() { <-sem }()
 
-			isolatedSession, err := r.client.CreateComputeSession(groupCtx, r.contextID, viya.CreateComputeSessionRequest{
-				Version: 3,
-				Name:    fmt.Sprintf("%s-%d", r.sessionName, i+1),
-				Environment: func() *viya.ComputeEnvironment {
-					if autoexec := strings.TrimSpace(r.userConfig.Autoexec); autoexec != "" {
-						return &viya.ComputeEnvironment{InitCode: splitCodeLines(autoexec)}
-					}
-					return nil
-				}(),
-			})
+			sessionInfo, err := r.registry.create(groupCtx, r.contextID, r.registry.nextName(r.sessionName), "parallel", workflowSessionEnvironment(r.userConfig))
 			if err != nil {
 				results[i] = workflowNodeResult{Kind: "step", Name: stepDisplayName(step, i), Error: err.Error()}
 				once.Do(func() {
@@ -417,15 +658,8 @@ func (r workflowRunner) runParallelGroup(ctx context.Context, steps []workflowSt
 				})
 				return
 			}
-			if !r.cfg.KeepSession {
-				defer func() {
-					cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
-					defer cleanupCancel()
-					_ = r.client.DeleteComputeSession(cleanupCtx, isolatedSession.ID)
-				}()
-			}
 
-			stepResult, err := r.runStep(groupCtx, step, isolatedSession.ID)
+			stepResult, err := r.runStep(groupCtx, step, sessionInfo.ID)
 			results[i] = stepResult
 			if err != nil {
 				once.Do(func() {
@@ -437,7 +671,11 @@ func (r workflowRunner) runParallelGroup(ctx context.Context, steps []workflowSt
 	}
 
 	wg.Wait()
-	return workflowNodeResult{Kind: "parallel", Children: results}, firstErr
+	result.Children = results
+	if firstErr != nil {
+		result.Error = firstErr.Error()
+	}
+	return result, firstErr
 }
 
 func (r workflowRunner) runStep(ctx context.Context, step workflowStep, sessionID string) (workflowNodeResult, error) {
@@ -468,6 +706,9 @@ func (r workflowRunner) runStep(ctx context.Context, step workflowStep, sessionI
 	}
 
 	includeOutput := workflowIncludeOutput(r.cfg, r.doc.Config.Defaults.IncludeOutput)
+	if r.artifactDir != "" {
+		includeOutput = true
+	}
 	if step.Log != "" || step.Listing != "" {
 		includeOutput = true
 	}
@@ -482,6 +723,9 @@ func (r workflowRunner) runStep(ctx context.Context, step workflowStep, sessionI
 		State:            result.State,
 		JobConditionCode: result.JobConditionCode,
 		Warnings:         append([]string(nil), result.Warnings...),
+		Program:          jobCode,
+		LogText:          result.Log,
+		ListingText:      result.Listing,
 	}
 	if err != nil {
 		stepResult.Error = err.Error()
@@ -692,6 +936,7 @@ func loadWorkflowDocument(path string) (workflowDocument, error) {
 	return workflowDocument{
 		Path:        absPath,
 		Dir:         filepath.Dir(absPath),
+		Raw:         content,
 		Config:      config,
 		Nodes:       nodes,
 		MaxParallel: config.MaxParallel,
@@ -843,13 +1088,23 @@ func parseWorkflowProjectConfig(root *yaml.Node) (workflowProjectConfig, error) 
 	if err != nil {
 		return workflowProjectConfig{}, err
 	}
+	sessionMode, err := firstStringValue(root, defaultsNode, "sessionMode", "session_mode")
+	if err != nil {
+		return workflowProjectConfig{}, err
+	}
+	sessionMode, err = normalizeWorkflowSessionMode(sessionMode)
+	if err != nil {
+		return workflowProjectConfig{}, err
+	}
 	config := workflowProjectConfig{
 		Version:     1,
 		Name:        name,
 		MaxParallel: defaultWorkflowMaxParallel,
+		SessionMode: sessionMode,
 		Defaults: workflowProjectDefaults{
 			ContextID:     contextID,
 			ContextName:   contextName,
+			SessionMode:   sessionMode,
 			IncludeOutput: includeOutput,
 			KeepSession:   keepSession,
 		},
@@ -890,17 +1145,25 @@ func parseWorkflowNodes(node *yaml.Node) ([]workflowNode, error) {
 	for _, item := range node.Content {
 		switch item.Kind {
 		case yaml.MappingNode:
+			if workflowMappingValue(item, "parallel") != nil {
+				parallel, err := parseWorkflowParallelObject(item)
+				if err != nil {
+					return nil, err
+				}
+				result = append(result, parallel)
+				continue
+			}
 			step, err := parseWorkflowStep(item)
 			if err != nil {
 				return nil, err
 			}
 			result = append(result, workflowStepNode{Step: step})
 		case yaml.SequenceNode:
-			parallel, err := parseWorkflowParallel(item)
+			parallel, err := parseWorkflowParallelArray(item)
 			if err != nil {
 				return nil, err
 			}
-			result = append(result, workflowParallelNode{Steps: parallel})
+			result = append(result, parallel)
 		default:
 			return nil, fmt.Errorf("workflow steps must be objects or nested arrays, got %s", yamlKindName(item.Kind))
 		}
@@ -908,7 +1171,56 @@ func parseWorkflowNodes(node *yaml.Node) ([]workflowNode, error) {
 	return result, nil
 }
 
-func parseWorkflowParallel(node *yaml.Node) ([]workflowStep, error) {
+func parseWorkflowParallelArray(node *yaml.Node) (workflowParallelNode, error) {
+	steps, err := parseWorkflowParallelSteps(node)
+	if err != nil {
+		return workflowParallelNode{}, err
+	}
+	return workflowParallelNode{Steps: steps}, nil
+}
+
+func parseWorkflowParallelObject(node *yaml.Node) (workflowParallelNode, error) {
+	if err := workflowRequireOnlyKnownKeys(node, "parallel workflow group", map[string]struct{}{"parallel": {}}); err != nil {
+		return workflowParallelNode{}, err
+	}
+	groupNode := workflowMappingValue(node, "parallel")
+	if groupNode == nil || groupNode.Kind != yaml.MappingNode {
+		return workflowParallelNode{}, fmt.Errorf("parallel must be an object with a steps array")
+	}
+	if err := workflowRequireOnlyKnownKeys(groupNode, "parallel", workflowAllowedParallelKeys()); err != nil {
+		return workflowParallelNode{}, err
+	}
+	steps, err := parseWorkflowParallelSteps(workflowMappingValue(groupNode, "steps"))
+	if err != nil {
+		return workflowParallelNode{}, err
+	}
+	group := workflowParallelNode{Steps: steps}
+
+	if maxParallelNode := firstMappingValue(groupNode, "maxParallel", "max_parallel"); maxParallelNode != nil {
+		maxParallel, err := workflowIntValue(maxParallelNode, "maxParallel")
+		if err != nil {
+			return workflowParallelNode{}, err
+		}
+		if maxParallel < 1 {
+			return workflowParallelNode{}, fmt.Errorf("maxParallel must be at least 1")
+		}
+		group.MaxParallel = maxParallel
+	}
+	sessionMode, err := workflowStringValue(groupNode, "parallel", "sessionMode", "session_mode")
+	if err != nil {
+		return workflowParallelNode{}, err
+	}
+	group.SessionMode, err = parseWorkflowSessionModeOverride(sessionMode)
+	if err != nil {
+		return workflowParallelNode{}, err
+	}
+	if group.SessionMode == workflowSessionShared && group.MaxParallel > 1 {
+		return workflowParallelNode{}, fmt.Errorf("a parallel group with sessionMode shared must use maxParallel 1")
+	}
+	return group, nil
+}
+
+func parseWorkflowParallelSteps(node *yaml.Node) ([]workflowStep, error) {
 	if node == nil {
 		return nil, fmt.Errorf("parallel workflow group must not be empty")
 	}
@@ -926,6 +1238,9 @@ func parseWorkflowParallel(node *yaml.Node) ([]workflowStep, error) {
 		step, err := parseWorkflowStep(item)
 		if err != nil {
 			return nil, err
+		}
+		if step.SessionMode != "" {
+			return nil, fmt.Errorf("parallel work item %q must not set sessionMode; set it on the parallel group instead", stepDisplayName(step, 0))
 		}
 		result = append(result, step)
 	}
@@ -966,13 +1281,22 @@ func parseWorkflowStep(node *yaml.Node) (workflowStep, error) {
 	if err != nil {
 		return workflowStep{}, err
 	}
+	sessionMode, err := workflowStringValue(node, "workflow step", "sessionMode", "session_mode")
+	if err != nil {
+		return workflowStep{}, err
+	}
+	sessionMode, err = parseWorkflowSessionModeOverride(sessionMode)
+	if err != nil {
+		return workflowStep{}, err
+	}
 	step := workflowStep{
-		Name:      name,
-		File:      file,
-		Code:      code,
-		Log:       logPath,
-		Listing:   listingPath,
-		Variables: variables,
+		Name:        name,
+		File:        file,
+		Code:        code,
+		Log:         logPath,
+		Listing:     listingPath,
+		SessionMode: sessionMode,
+		Variables:   variables,
 	}
 	if step.File == "" && strings.TrimSpace(step.Code) == "" {
 		return workflowStep{}, fmt.Errorf("workflow step must define either file or code")
@@ -990,6 +1314,8 @@ func workflowAllowedProjectConfigKeys() map[string]struct{} {
 		"name":               {},
 		"maxParallel":        {},
 		"max_parallel":       {},
+		"sessionMode":        {},
+		"session_mode":       {},
 		"contextId":          {},
 		"context_id":         {},
 		"computeContextId":   {},
@@ -1013,6 +1339,8 @@ func workflowAllowedProjectDefaultsKeys() map[string]struct{} {
 		"contextName":        {},
 		"context_name":       {},
 		"computeContextName": {},
+		"sessionMode":        {},
+		"session_mode":       {},
 		"includeOutput":      {},
 		"include_output":     {},
 		"keepSession":        {},
@@ -1022,15 +1350,27 @@ func workflowAllowedProjectDefaultsKeys() map[string]struct{} {
 
 func workflowAllowedStepKeys() map[string]struct{} {
 	return map[string]struct{}{
-		"id":        {},
-		"name":      {},
-		"file":      {},
-		"work":      {},
-		"path":      {},
-		"code":      {},
-		"log":       {},
-		"listing":   {},
-		"variables": {},
+		"id":           {},
+		"name":         {},
+		"file":         {},
+		"work":         {},
+		"path":         {},
+		"code":         {},
+		"log":          {},
+		"listing":      {},
+		"sessionMode":  {},
+		"session_mode": {},
+		"variables":    {},
+	}
+}
+
+func workflowAllowedParallelKeys() map[string]struct{} {
+	return map[string]struct{}{
+		"steps":        {},
+		"maxParallel":  {},
+		"max_parallel": {},
+		"sessionMode":  {},
+		"session_mode": {},
 	}
 }
 
@@ -1129,6 +1469,30 @@ func firstBoolValue(root *yaml.Node, fallback *yaml.Node, keys ...string) (*bool
 		return value, err
 	}
 	return workflowBoolValue(fallback, "defaults", keys...)
+}
+
+func firstStringValue(root *yaml.Node, fallback *yaml.Node, keys ...string) (string, error) {
+	value, err := workflowStringValue(root, "workflow", keys...)
+	if value != "" || err != nil {
+		return value, err
+	}
+	return workflowStringValue(fallback, "defaults", keys...)
+}
+
+func firstMappingValue(node *yaml.Node, keys ...string) *yaml.Node {
+	for _, key := range keys {
+		if value := workflowMappingValue(node, key); value != nil {
+			return value
+		}
+	}
+	return nil
+}
+
+func parseWorkflowSessionModeOverride(value string) (string, error) {
+	if strings.TrimSpace(value) == "" {
+		return "", nil
+	}
+	return normalizeWorkflowSessionMode(value)
 }
 
 func workflowBoolValue(node *yaml.Node, label string, keys ...string) (*bool, error) {
