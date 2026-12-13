@@ -112,7 +112,7 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*rest.Re
 		attribute.String("sas.operation", operation),
 	)
 
-	if !resp.IsStatusSuccess() && !(in.noRedirect && resp.StatusCode() == http.StatusSeeOther) {
+	if !resp.IsStatusSuccess() && (!in.noRedirect || resp.StatusCode() != http.StatusSeeOther) {
 		apiErr := newAPIError(operation, resp)
 		span.RecordError(apiErr.spanError())
 		span.SetStatus(codes.Error, apiErr.Summary())
