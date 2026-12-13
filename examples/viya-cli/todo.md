@@ -1,47 +1,49 @@
 # viya-cli TODO
 
-Goals and constraints for remaining sas-mcp-server replacement work.
-
-## Goals
-
-- Keep the runtime Go-only: all new capabilities should be implemented through the root `viya` package and exposed through `examples/viya-cli`.
-- Preserve the CLI as the agent-facing contract: commands should default to useful console text, support `-o json` for machine parsing, and avoid printing secrets.
-- Expand coverage incrementally beyond the implemented SAS execution and CAS discovery commands.
-- Keep `SKILLS.md` aligned with every new command so agents know when and how to call it.
-
-## Remaining Capabilities
-
-- Reports CLI:
-  - create report image jobs from `viya-cli`
-- Model management CLI:
-  - list/create/run AutoML projects
-  - list model repository models
-  - list MAS modules and score MAS module steps
-
-## Constraints
-
-- Public root-package additions must accept `context.Context`, use typed request/response structs where response shapes are stable, and return operation-specific errors with HTTP status when possible.
-- Use `map[string]any` only for dynamic payloads such as scoring inputs, configuration-like bodies, or flexible service responses.
-- Preserve Resty token middleware behavior and existing Compute execution output.
-- Add focused tests for every new client method and CLI command, including method, path, query params, authentication propagation, response decoding, text output, `-o json` output, failure output, and URL escaping.
-- Keep generated or user-provided SAS code free of credentials, tokens, tenant secrets, and customer data.
-- Update `README.md` and `SKILLS.md` whenever new commands become available.
+Remaining work for the clinical-statistics CLI. Only synthetic data and local
+mocks belong in this repository.
 
 ## Done
 
-- Execute SAS code through `viya-cli run`.
-- Discover CAS servers, caslibs, tables, table metadata, columns, and sample rows through `viya-cli cas ...`.
-- Upload CSV data into CAS tables and promote CAS tables through `viya-cli data ...`.
-- List, upload, and download Viya Files service files through `viya-cli files ...`.
-- Submit, list, inspect, cancel, and retrieve logs for Job Execution jobs through `viya-cli jobs ...`.
-- Validate and run Compute-based workflow plans through `viya-cli workflow ...`.
-- Provide an agent skill guide that uses `viya-cli` instead of an MCP service.
-- List Visual Analytics reports, get report metadata/definition, and create report image jobs through root `viya` package (`reports.go`).
-- List and inspect Visual Analytics reports through `viya-cli reports list|get`.
-- Return structured SAS log diagnostics, NOTE filtering, and a warning-based QC gate through `viya-cli run`, with auditable artifacts.
-- Run SAS programs and workflow plans with `--artifact-dir` bundles and manifests.
-- Control workflow serial/parallel execution and Compute session strategy with `sessionMode`, `maxParallel`, `--session-id`, and `--keep-session`, and reclaim sessions through `viya-cli session list|get|delete|cleanup`.
-- Submit, inspect, cancel, delete, and clean up SAS Viya Batch jobs, file sets, files, contexts, and servers through `viya-cli batch ...`.
-- Install the bundled `clinical-stats` agent skill through `viya-cli skills install`.
-- List AutoML projects, create/run AutoML projects, list registered models, list MAS modules, and score MAS module steps through root `viya` package (`models.go`).
-- Document prompt workflows (debug log, dataset exploration, data quality, statistical analysis, code optimization, macro building, report generation) as agent skills in `SKILLS.md`.
+- Compute `run` with execution/QC/evidence separation, typed log paging,
+  SYSCC handling, bounded text output, and non-overwriting artifact bundles.
+- Read-only official `sas-viya` profile cache, `auth status`, endpoint/auth
+  grouping, expiry and cross-environment checks.
+- Read-only Compute context discovery with priority/ambiguity rules and verified
+  session reuse where the deployment exposes a context link.
+- Batch return-code semantics, timeout/unknown-state file-set retention, expected
+  ODS file collection with hashes, and separate deliverable status.
+- Local workflow `validate`/`check`/`run`, path-boundary checks, output conflict
+  detection, and shared/isolated session semantics.
+- Job Execution request submission (`jobs execute --request-id`), state update
+  cancellation, `logLocation` reads, and request/job/log artifacts.
+- Studio `export-code` that never executes or deploys.
+- Visual Analytics `reports plan/create/preview`: template copy, abort conflict,
+  binding read-back, limited from-scratch objects, PNG/PDF preview.
+- Embedded self-contained `clinical-stats` skill with references, project/user
+  installation, idempotency, and conflict protection.
+- Versioned CLI packaging with SHA-256, smoke test, and a non-publishing CI
+  artifact workflow.
+- Batch/file/deliverable, workflow preflight, Studio export, and dashboard tests.
+
+## Remaining
+
+- Target-environment verification for the matrix in `README.md` (official cache
+  layout, Compute/Job Execution media types, Batch file-set layout,
+  `getGeneratedCode`, Visual Analytics operations and async PDF, OpenCode
+  discovery).
+- Module-mode release packaging after the matching SDK version is published:
+  `MODE=module SDK_VERSION=vX.Y.Z`.
+- Model management CLI (AutoML projects, model repository, MAS modules/scoring).
+- Optional richer dashboard layouts beyond the approved barChart/pieChart/
+  listTable subset, only after target-version verification.
+
+## Constraints
+
+- Keep the runtime Go-only and the CLI agent-safe.
+- Add root client methods with `context.Context`, typed responses, and
+  operation-specific errors.
+- Do not print or store credentials, tokens, tenant URLs, PHI, study data, or
+  production logs.
+- Keep `README.md`, `README.zh.md`, `SKILLS.md`, `llms.txt`, schemas, and the
+  embedded skill aligned when commands or fields change.

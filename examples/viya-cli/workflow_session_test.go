@@ -29,6 +29,8 @@ func newWorkflowSessionServer(t *testing.T, mock *workflowSessionMock) *httptest
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/contexts/ctx-1":
 			_, _ = w.Write([]byte(`{"id":"ctx-1","name":"ctx one"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/external-session":
+			_, _ = w.Write([]byte(`{"id":"external-session","state":"idle"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/compute/contexts/ctx-1/sessions":
 			mock.createdSessions++
 			var body struct {

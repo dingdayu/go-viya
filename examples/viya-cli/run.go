@@ -16,13 +16,17 @@ func runCASCommand(ioStreams cliIO, opts *casOptions, call func(context.Context,
 }
 
 func runViyaCommand(ioStreams cliIO, cfg cliConfig, call func(context.Context, *viya.Client) (any, error)) error {
-	return runViyaCommandWithConfig(ioStreams, cfg, func(ctx context.Context, client *viya.Client, _ cliConfig) (any, error) {
+	return runViyaCommandContext(context.Background(), ioStreams, cfg, call)
+}
+
+func runViyaCommandContext(parent context.Context, ioStreams cliIO, cfg cliConfig, call func(context.Context, *viya.Client) (any, error)) error {
+	return runViyaCommandWithConfig(parent, ioStreams, cfg, func(ctx context.Context, client *viya.Client, _ cliConfig) (any, error) {
 		return call(ctx, client)
 	})
 }
 
-func runViyaCommandWithConfig(ioStreams cliIO, cfg cliConfig, call func(context.Context, *viya.Client, cliConfig) (any, error)) error {
-	client, ctx, cancel, cfg, err := newConfiguredClient(cfg)
+func runViyaCommandWithConfig(parent context.Context, ioStreams cliIO, cfg cliConfig, call func(context.Context, *viya.Client, cliConfig) (any, error)) error {
+	client, ctx, cancel, cfg, err := newConfiguredClientContext(parent, cfg)
 	if err != nil {
 		return writeCommandFailure(ioStreams.stdout, cfg.Output, err)
 	}
@@ -36,133 +40,331 @@ func runViyaCommandWithConfig(ioStreams cliIO, cfg cliConfig, call func(context.
 	return writeCommandOutput(ioStreams.stdout, cfg.Output, data)
 }
 
-func runSAS(ioStreams cliIO, opts *runOptions) error {
+func validateCodeSource(code, file string) error {
+	if strings.TrimSpace(code) != "" && strings.TrimSpace(file) != "" {
+		return fmt.Errorf("pass exactly one of --code or --file, not both")
+	}
+	if strings.TrimSpace(code) == "" && strings.TrimSpace(file) == "" {
+		return fmt.Errorf("SAS code is required; pass --code, --file, or --file - for stdin")
+	}
+	return nil
+}
+
+func runSAS(ctx context.Context, ioStreams cliIO, opts *runOptions) error {
+	cfg := opts.cfg
+	if cfg.Output == "" {
+		cfg.Output = "text"
+	}
+	result := runResult{
+		SchemaVersion: cliResultSchemaVersion,
+		Evidence:      evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)},
+	}
+
+	if err := validateCodeSource(opts.code, opts.file); err != nil {
+		return failRun(ioStreams, cfg.Output, result, "usage", "usage.invalid_input", err)
+	}
+	qcPolicy, err := normalizeQCPolicy(opts.qcPolicy, opts.failOnWarning)
+	if err != nil {
+		return failRun(ioStreams, cfg.Output, result, "usage", "usage.invalid_qc_policy", err)
+	}
+
 	sasCode, err := readCode(opts.code, opts.file, ioStreams.stdin)
 	if err != nil {
-		return writeFailure(ioStreams.stdout, opts.cfg.Output, runResult{Error: err.Error()})
+		return failRun(ioStreams, cfg.Output, result, "usage", "usage.read_input", err)
 	}
 	if strings.TrimSpace(sasCode) == "" {
-		return writeFailure(ioStreams.stdout, opts.cfg.Output, runResult{Error: "SAS code is required; pass --code, --file, or stdin via --file -"})
+		return failRun(ioStreams, cfg.Output, result, "usage", "usage.empty_input", fmt.Errorf("SAS code is empty"))
 	}
 
-	client, ctx, cancel, cfg, err := newConfiguredClient(opts.cfg)
+	// Preflight the artifact directory before any remote call so a bad path
+	// cannot leave a job running without a place to record evidence.
+	artifact, err := prepareArtifactDir(opts.artifactDir)
 	if err != nil {
-		return writeFailure(ioStreams.stdout, opts.cfg.Output, runResult{Error: err.Error()})
+		return failRun(ioStreams, cfg.Output, result, "artifacts", "artifact.preflight_failed", err)
 	}
+	if artifact != nil {
+		result.RunID = artifact.RunID
+		defer artifact.Close()
+	}
+
+	client, runCtx, cancel, resolved, err := newConfiguredClientContext(ctx, cfg)
+	cfg = resolved
 	defer cancel()
-
-	// finish applies diagnostics/QC, writes the optional artifact bundle with the
-	// full log/listing, then renders the result. It is the single exit point once
-	// a job may have run, so failed runs still produce an auditable bundle.
-	logFetched := false
-	finish := func(result runResult) error {
-		diagnostics := parseSASDiagnostics(result.Log, opts.includeNotes)
-		result.Diagnostics = diagnostics
-		if opts.failOnWarning && result.OK {
-			if !logFetched {
-				result.OK = false
-				result.Error = "SAS log is unavailable; cannot evaluate warnings"
-			} else {
-				for _, diagnostic := range diagnostics {
-					if diagnostic.Severity == "warning" {
-						result.OK = false
-						result.Error = "SAS log contains warnings"
-						break
-					}
-				}
-			}
-		}
-		artifactDir, artifactErr := writeSASArtifacts(opts.artifactDir, "run", sasCode, result, diagnostics)
-		if artifactErr != nil {
-			result.OK = false
-			result.Error = artifactErr.Error()
-		}
-		result.ArtifactDir = artifactDir
-		if !cfg.IncludeOutput {
-			result.Log = ""
-			result.Listing = ""
-		}
-		if !result.OK {
-			return writeFailure(ioStreams.stdout, cfg.Output, result)
-		}
-		return writeRunOutput(ioStreams.stdout, cfg.Output, result)
+	result.Warnings = append(result.Warnings, cfg.Warnings...)
+	if err != nil {
+		return failRun(ioStreams, cfg.Output, result, "auth", "auth.failed", err)
 	}
 
-	contextID, contextName := "", ""
-	sessionID := cfg.SessionID
-	if sessionID == "" {
-		contextID, contextName, err = resolveComputeContext(ctx, client, cfg)
-		if err != nil {
-			return finish(runResult{ContextID: contextID, ContextName: contextName, Error: err.Error()})
-		}
-
-		session, err := client.CreateComputeSession(ctx, contextID, viya.CreateComputeSessionRequest{
-			Name: fmt.Sprintf("viya-cli-%d", time.Now().Unix()),
+	selected := resolvedContext{}
+	if cfg.SessionID == "" || cfg.ContextID != "" || cfg.ContextName != "" {
+		selected, err = resolveComputeContext(runCtx, client, contextSelection{
+			ID:           cfg.ContextID,
+			Name:         cfg.ContextName,
+			IDSource:     cfg.ContextIDSource,
+			NameSource:   cfg.ContextNameSource,
+			IDExplicit:   cfg.ContextIDSet,
+			NameExplicit: cfg.ContextNameSet,
 		})
 		if err != nil {
-			return finish(runResult{ContextID: contextID, ContextName: contextName, Error: err.Error()})
+			return failRun(ioStreams, cfg.Output, withResume(result, resumeInfo{ContextID: cfg.ContextID, ContextName: cfg.ContextName}), "context", "context.resolve_failed", err)
+		}
+	}
+	result.ContextID = selected.ID
+	result.ContextName = selected.Name
+	result.ContextSource = selected.Source
+
+	sessionID := cfg.SessionID
+	sessionReused := sessionID != ""
+	if sessionReused {
+		session, actual, adoptErr := adoptComputeSession(runCtx, client, sessionID, selected)
+		if adoptErr != nil {
+			return failRun(ioStreams, cfg.Output, withResume(result, resumeInfo{ContextID: selected.ID, SessionID: sessionID}), "context", "context.session_mismatch", adoptErr)
+		}
+		result.ContextID = actual.ID
+		result.ContextName = actual.Name
+		result.ContextSource = actual.Source
+		result.SessionID = session.ID
+		result.SessionReused = true
+		if actual.Source == "session-unverified" {
+			result.Warnings = append(result.Warnings, "adopted session context is unverified: this deployment does not expose its context in the Compute session representation; confirm it on the target Viya version")
+		}
+	} else {
+		session, createErr := client.CreateComputeSession(runCtx, selected.ID, viya.CreateComputeSessionRequest{
+			Name: fmt.Sprintf("viya-cli-%d", time.Now().Unix()),
+		})
+		if createErr != nil {
+			return failRun(ioStreams, cfg.Output, withResume(result, resumeInfo{ContextID: selected.ID}), "execute", "session.create_failed", createErr)
 		}
 		sessionID = session.ID
-
-		if !cfg.KeepSession {
-			defer func() {
-				cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cleanupCancel()
-				_ = client.DeleteComputeSession(cleanupCtx, sessionID)
-			}()
-		}
+		result.SessionID = sessionID
 	}
+	result.Resume = &resumeInfo{ContextID: result.ContextID, ContextName: result.ContextName, SessionID: result.SessionID}
 
-	result := runResult{
-		ContextID:   contextID,
-		ContextName: contextName,
-		SessionID:   sessionID,
-	}
-
-	job, err := client.CreateComputeJob(ctx, sessionID, viya.CreateComputeJobRequest{
+	job, err := client.CreateComputeJob(runCtx, sessionID, viya.CreateComputeJobRequest{
 		Code:    splitCodeLines(sasCode),
 		Version: 3,
 	})
 	if err != nil {
+		result.Evidence = evidenceBundle{Log: newEvidencePart(evidenceMissing), Listing: newEvidencePart(evidenceNotRequested)}
+		result.Status = statusUnknown
+		result.ErrorCode = "submit.failed"
+		result.Phase = "submit"
 		result.Error = err.Error()
-		return finish(result)
+		result.OK = false
+		cleanupCreatedSession(client, result.SessionID, sessionReused, cfg.KeepSession, "completed", &result)
+		return finishRun(ioStreams, cfg, opts, sasCode, &result, artifact)
 	}
 	result.JobID = job.ID
+	result.Resume.JobID = job.ID
 
-	state, err := waitComputeJob(ctx, client, sessionID, job.ID, cfg.PollInterval)
-	if err != nil {
-		result.State = state
-		result.Error = err.Error()
-		return finish(result)
-	}
+	state, waitErr := waitComputeJob(runCtx, client, sessionID, job.ID, cfg.PollInterval)
 	result.State = state
-
-	jobInfo, err := client.GetComputeJobInfo(ctx, sessionID, job.ID)
-	if err == nil {
-		result.JobConditionCode = jobInfo.JobConditionCode
+	if jobInfo, infoErr := client.GetComputeJobInfo(context.WithoutCancel(runCtx), sessionID, job.ID); infoErr == nil {
+		result.JobConditionKnown = true
+		code := jobInfo.JobConditionCode
+		result.JobConditionCode = code
+		result.SYSCC = &code
+		if result.State == "" {
+			result.State = jobInfo.State
+		}
+	} else {
+		result.Warnings = append(result.Warnings, "job condition code (SYSCC) is unknown: "+infoErr.Error())
 	}
 
-	// Artifacts and the --fail-on-warning QC gate need the full log even when the
-	// caller asked to hide output from the JSON response.
-	if cfg.IncludeOutput || opts.artifactDir != "" || opts.failOnWarning {
-		result.Log, err = client.GetComputeJobLogText(ctx, sessionID, job.ID)
-		if err != nil {
-			result.Warnings = append(result.Warnings, fmt.Sprintf("get log: %v", err))
+	if waitErr != nil {
+		result.Warnings = append(result.Warnings, "wait: "+waitErr.Error())
+		result.Evidence = evidenceBundle{Log: newEvidencePart(evidenceMissing), Listing: newEvidencePart(evidenceNotRequested)}
+		if runCtx.Err() != nil {
+			if runCtx.Err() == context.DeadlineExceeded {
+				result.Status = statusTimedOut
+			} else {
+				result.Status = statusCanceled
+			}
+			result.Warnings = append(result.Warnings, "local wait stopped; the remote Compute job may still be running. Re-query with `viya-cli session get --id "+result.SessionID+"`; this CLI did not cancel the remote job")
 		} else {
-			logFetched = true
+			result.Status = classifyComputeStatus(result.State, nil, evidencePart{Status: evidenceMissing})
 		}
-		result.Listing, err = client.GetComputeJobListingText(ctx, sessionID, job.ID)
-		if err != nil {
-			result.Warnings = append(result.Warnings, fmt.Sprintf("get listing: %v", err))
-		}
+		result.ErrorCode = "execute.wait_failed"
+		result.Phase = "execute"
+		result.Error = waitErr.Error()
+		result.OK = false
+		cleanupCreatedSession(client, result.SessionID, sessionReused, cfg.KeepSession, result.State, &result)
+		return finishRun(ioStreams, cfg, opts, sasCode, &result, artifact)
 	}
 
-	result.OK = state == "completed"
-	if !result.OK {
-		result.Error = fmt.Sprintf("compute job finished with state %q", state)
+	terminal := isTerminalComputeState(result.State)
+	wantLog := qcPolicy != qcPolicyOff || cfg.IncludeOutput || opts.artifactDir != "" || opts.printLog
+	wantListing := cfg.IncludeOutput || opts.artifactDir != ""
+	if terminal && (wantLog || wantListing) {
+		evidence, logText, listingText, evidenceWarnings := collectComputeEvidence(context.WithoutCancel(runCtx), client, sessionID, job.ID, wantLog, wantListing)
+		result.Evidence = evidence
+		result.Log = logText
+		result.Listing = listingText
+		result.Warnings = append(result.Warnings, evidenceWarnings...)
+	} else {
+		result.Evidence = evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)}
 	}
 
-	return finish(result)
+	result.Diagnostics = parseSASDiagnostics(result.Log, opts.includeNotes)
+	result.Status = classifyComputeStatus(result.State, result.Diagnostics, result.Evidence.Log)
+	applySYSCC(&result)
+	result.QC = evaluateQC(qcPolicy, result.Diagnostics, result.Evidence.Log)
+	result.OK = statusOK(result.Status, result.QC)
+	if result.Status == statusFailed {
+		if result.QC.Errors > 0 {
+			result.ErrorCode = "qc.sas_error"
+			result.Phase = "qc"
+			result.Error = "SAS log contains ERROR diagnostics; the job finished but did not pass QC"
+		} else {
+			result.ErrorCode = "execute.failed"
+			result.Phase = "execute"
+			result.Error = fmt.Sprintf("SAS execution finished with status %q", result.Status)
+		}
+	} else if result.Status == statusUnknown {
+		result.ErrorCode = "evidence.incomplete"
+		result.Phase = "collect"
+		result.Error = "Compute job state or required SAS log evidence is unknown; success cannot be asserted"
+	} else if result.QC.Status == qcFailed {
+		result.ErrorCode = "qc.failed"
+		result.Phase = "qc"
+		result.Error = strings.Join(result.QC.Messages, "; ")
+	} else if result.Status == statusWarning {
+		result.Warnings = append(result.Warnings, "SAS log contains warnings; QC policy "+qcPolicy+" allows the run to pass")
+	}
+
+	cleanupCreatedSession(client, result.SessionID, sessionReused, cfg.KeepSession, result.State, &result)
+	return finishRun(ioStreams, cfg, opts, sasCode, &result, artifact)
+}
+
+func applySYSCC(result *runResult) {
+	if !result.JobConditionKnown || result.SYSCC == nil {
+		return
+	}
+	switch {
+	case *result.SYSCC >= 2 && (result.Status == statusSucceeded || result.Status == statusWarning):
+		result.Status = statusFailed
+	case *result.SYSCC == 1 && result.Status == statusSucceeded:
+		result.Status = statusWarning
+	}
+}
+
+func withResume(result runResult, resume resumeInfo) runResult {
+	result.Resume = &resume
+	return result
+}
+
+func cleanupCreatedSession(client *viya.Client, sessionID string, reused, keep bool, state string, result *runResult) {
+	if sessionID == "" || reused || keep {
+		return
+	}
+	if !isTerminalComputeState(state) {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("session %s kept because the remote job state is %q; reclaim it with `viya-cli session delete --id %s`", sessionID, state, sessionID))
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := client.DeleteComputeSession(cleanupCtx, sessionID); err != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("delete session %s: %v", sessionID, err))
+	}
+}
+
+func isTerminalComputeState(state string) bool {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "completed", "failed", "error", "canceled", "cancelled", "timedout", "timed_out":
+		return true
+	default:
+		return false
+	}
+}
+
+func finishRun(ioStreams cliIO, cfg cliConfig, opts *runOptions, sasCode string, result *runResult, artifact *artifactSession) error {
+	diagnostics := result.Diagnostics
+	if artifact != nil {
+		dir, artifactErr := writeSASArtifacts(artifact.Dir, "run", sasCode, *result, diagnostics)
+		result.ArtifactDir = dir
+		if artifactErr != nil {
+			result.ArtifactError = artifactErr.Error()
+			result.OK = false
+			if result.Error == "" {
+				result.Error = artifactErr.Error()
+			} else {
+				result.Error = result.Error + "; artifacts: " + artifactErr.Error()
+			}
+			result.ErrorCode = "artifact.failed"
+			result.Phase = "artifacts"
+		}
+	}
+	if !cfg.IncludeOutput {
+		if cfg.Output == "json" || !opts.printLog {
+			result.Log = ""
+			result.Listing = ""
+		}
+	}
+	if err := renderRunResult(ioStreams, cfg.Output, *result); err != nil {
+		return err
+	}
+	return finishRunExit(*result)
+}
+
+func finishRunExit(result runResult) error {
+	if result.OK {
+		return nil
+	}
+	code := 1
+	switch result.ErrorCode {
+	case "usage.invalid_input", "usage.invalid_qc_policy", "usage.read_input", "usage.empty_input":
+		code = 2
+	case "auth.failed":
+		code = 3
+	case "qc.sas_error", "qc.failed":
+		code = 4
+	case "artifact.failed", "artifact.preflight_failed", "evidence.incomplete":
+		code = 5
+	}
+	return exitError{code: code}
+}
+
+func failRun(ioStreams cliIO, output string, result runResult, phase, code string, err error) error {
+	result.OK = false
+	result.Phase = phase
+	result.ErrorCode = code
+	if err != nil {
+		result.Error = err.Error()
+	}
+	if result.Status == "" {
+		result.Status = statusUnknown
+	}
+	if result.QC.Policy == "" {
+		result.QC = qcSummary{Policy: qcPolicyErrors, Status: qcNotRun}
+	}
+	if result.Evidence.Log.Status == "" {
+		result.Evidence = evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)}
+	}
+	if writeErr := renderRunResult(ioStreams, output, result); writeErr != nil {
+		return writeErr
+	}
+	return exitError{code: exitCodeFor(phase)}
+}
+
+func renderRunResult(ioStreams cliIO, output string, result runResult) error {
+	if err := writeRunOutput(ioStreams.stdout, output, result); err != nil {
+		return err
+	}
+	if result.OK {
+		return nil
+	}
+	code := 1
+	switch result.ErrorCode {
+	case "usage.invalid_input", "usage.invalid_qc_policy", "usage.read_input", "usage.empty_input":
+		code = 2
+	case "auth.failed":
+		code = 3
+	case "qc.sas_error", "qc.failed":
+		code = 4
+	case "artifact.failed", "artifact.preflight_failed", "evidence.incomplete":
+		code = 5
+	}
+	return exitError{code: code}
 }
 
 func readCode(code string, file string, stdin io.Reader) (string, error) {
@@ -188,36 +390,6 @@ func splitCodeLines(code string) []string {
 		lines = lines[:len(lines)-1]
 	}
 	return lines
-}
-
-func resolveComputeContext(ctx context.Context, client *viya.Client, cfg cliConfig) (id string, name string, err error) {
-	if cfg.ContextID != "" {
-		if cfg.ContextName != "" {
-			return cfg.ContextID, cfg.ContextName, nil
-		}
-		info, err := client.GetComputeContextInfo(ctx, cfg.ContextID)
-		if err == nil {
-			return cfg.ContextID, info.Name, nil
-		}
-		return cfg.ContextID, "", nil
-	}
-
-	contexts, err := client.GetComputeContexts(ctx)
-	if err != nil {
-		return "", "", err
-	}
-	if len(contexts.Items) == 0 {
-		return "", "", fmt.Errorf("no compute contexts were returned")
-	}
-	if cfg.ContextName != "" {
-		for _, item := range contexts.Items {
-			if item.Name == cfg.ContextName || item.ID == cfg.ContextName {
-				return item.ID, item.Name, nil
-			}
-		}
-		return "", "", fmt.Errorf("compute context %q was not found", cfg.ContextName)
-	}
-	return contexts.Items[0].ID, contexts.Items[0].Name, nil
 }
 
 func waitComputeJob(ctx context.Context, client *viya.Client, sessionID string, jobID string, interval time.Duration) (string, error) {

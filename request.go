@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -51,6 +52,7 @@ type apiCall struct {
 	query       map[string]string
 	multipart   *multipartUpload
 	rawBody     bool
+	noRedirect  bool
 }
 
 type multipartUpload struct {
@@ -78,6 +80,7 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*rest.Re
 		Headers:     in.headers,
 		Query:       in.query,
 		RawBody:     in.rawBody,
+		NoRedirect:  in.noRedirect,
 	}
 	if in.multipart != nil {
 		req.Multipart = &rest.Multipart{
@@ -109,7 +112,7 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*rest.Re
 		attribute.String("sas.operation", operation),
 	)
 
-	if !resp.IsStatusSuccess() {
+	if !resp.IsStatusSuccess() && !(in.noRedirect && resp.StatusCode() == http.StatusSeeOther) {
 		apiErr := newAPIError(operation, resp)
 		span.RecordError(apiErr.spanError())
 		span.SetStatus(codes.Error, apiErr.Summary())

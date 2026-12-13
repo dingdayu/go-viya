@@ -21,6 +21,7 @@ type sessionCleanupResult struct {
 	Matched []sessionCleanupRow `json:"matched,omitempty"`
 	Deleted []string            `json:"deleted,omitempty"`
 	Failed  []sessionCleanupRow `json:"failed,omitempty"`
+	Skipped []sessionCleanupRow `json:"skipped,omitempty"`
 	Error   string              `json:"error,omitempty"`
 }
 
@@ -115,16 +116,21 @@ func newSessionCleanupCommand(ioStreams cliIO, opts *sessionOptions) *cobra.Comm
 	var filterName string
 	var olderThan time.Duration
 	var limit int
+	var apply bool
 	var dryRun bool
+	var allowUnknownOwner bool
 	cmd := &cobra.Command{
 		Use:   "cleanup",
-		Short: "Delete Compute sessions selected by name and age",
-		Long: `Delete Compute sessions that match a name substring and/or are older than
-a duration. At least one selector is required so an accidental cleanup cannot
-delete every session visible to the caller.`,
+		Short: "Preview or delete Compute sessions selected by name and age",
+		Long: `Preview Compute sessions that match a name substring and/or age, then delete
+them only with --apply.
+
+At least one selector is required so an accidental cleanup cannot delete every
+session visible to the caller. Active sessions and sessions whose ownership
+cannot be verified are skipped and listed, never deleted.`,
 		Example: `  viya-cli session cleanup --filter-name viya-cli- --dry-run
   viya-cli session cleanup --filter-name viya-cli- --older-than 2h
-  viya-cli session cleanup --older-than 24h --limit 20 -o json`,
+  viya-cli session cleanup --older-than 24h --limit 20 --apply -o json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(filterName) == "" && olderThan <= 0 {
 				err := fmt.Errorf("pass --filter-name, --older-than, or both so cleanup is scoped")
@@ -134,12 +140,20 @@ delete every session visible to the caller.`,
 				err := fmt.Errorf("--limit must be at least 1")
 				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
 			}
+			if cmd.Flags().Changed("dry-run") && dryRun && apply {
+				err := fmt.Errorf("--dry-run and --apply are mutually exclusive")
+				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+			}
+			preview := !apply
+			if cmd.Flags().Changed("dry-run") {
+				preview = dryRun
+			}
 			client, ctx, cancel, cfg, err := newConfiguredClient(opts.cfg)
 			if err != nil {
 				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
 			}
 			defer cancel()
-			result, err := cleanupComputeSessions(ctx, client, filterName, olderThan, limit, dryRun)
+			result, err := cleanupComputeSessions(ctx, client, filterName, olderThan, limit, preview, allowUnknownOwner)
 			if err != nil {
 				return writeCommandFailure(ioStreams.stdout, cfg.Output, err)
 			}
@@ -155,7 +169,9 @@ delete every session visible to the caller.`,
 	cmd.Flags().StringVar(&filterName, "filter-name", "", "Case-insensitive session name substring filter")
 	cmd.Flags().DurationVar(&olderThan, "older-than", 0, "Only sessions created at least this long ago")
 	cmd.Flags().IntVar(&limit, "limit", 100, "Maximum sessions to delete")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Report matching sessions without deleting them")
+	cmd.Flags().BoolVar(&apply, "apply", false, "Delete the matched sessions; without this flag cleanup only previews")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", true, "Preview matching sessions without deleting them (default)")
+	cmd.Flags().BoolVar(&allowUnknownOwner, "allow-unknown-owner", false, "Delete sessions whose owner is not reported by the deployment (default: skip them)")
 	return cmd
 }
 
@@ -182,7 +198,7 @@ func listComputeSessions(ctx context.Context, client *viya.Client, limit int, fi
 	return sessions, nil
 }
 
-func cleanupComputeSessions(ctx context.Context, client *viya.Client, filterName string, olderThan time.Duration, limit int, dryRun bool) (sessionCleanupResult, error) {
+func cleanupComputeSessions(ctx context.Context, client *viya.Client, filterName string, olderThan time.Duration, limit int, dryRun bool, allowUnknownOwner bool) (sessionCleanupResult, error) {
 	result := sessionCleanupResult{OK: true, DryRun: dryRun}
 	filterName = strings.ToLower(strings.TrimSpace(filterName))
 	cutoff := time.Time{}
@@ -215,6 +231,11 @@ func cleanupComputeSessions(ctx context.Context, client *viya.Client, filterName
 			Created: formatSessionTime(session.CreationTimeStamp),
 		}
 		result.Matched = append(result.Matched, row)
+		if reason := cleanupSkipReason(session, allowUnknownOwner); reason != "" {
+			row.Error = reason
+			result.Skipped = append(result.Skipped, row)
+			continue
+		}
 		if dryRun {
 			continue
 		}
@@ -230,6 +251,20 @@ func cleanupComputeSessions(ctx context.Context, client *viya.Client, filterName
 		result.Error = fmt.Sprintf("%d session delete(s) failed", len(result.Failed))
 	}
 	return result, nil
+}
+
+func cleanupSkipReason(session viya.ComputeSession, allowUnknownOwner bool) string {
+	if strings.TrimSpace(session.ID) == "" {
+		return "session has no ID"
+	}
+	switch strings.ToLower(strings.TrimSpace(session.State)) {
+	case "running", "pending", "active", "started":
+		return "session is active; refusing to delete running work"
+	}
+	if strings.TrimSpace(session.Owner) == "" && !allowUnknownOwner && !strings.HasPrefix(session.Name, "viya-cli-") {
+		return "session owner is not reported; ownership cannot be verified. Pass --allow-unknown-owner to override"
+	}
+	return ""
 }
 
 func formatSessionTime(value time.Time) string {

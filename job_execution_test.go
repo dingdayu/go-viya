@@ -96,21 +96,24 @@ func TestGetJobExecutionJobsSetsPaging(t *testing.T) {
 
 func TestGetAndCancelJobExecutionJobEscapeID(t *testing.T) {
 	var sawGet bool
-	var sawDelete bool
+	var sawStateUpdate bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got, want := r.RequestURI, "/jobExecution/jobs/job%201"; got != want {
-			t.Fatalf("request URI = %q, want %q", got, want)
-		}
-		switch r.Method {
-		case http.MethodGet:
+		switch r.RequestURI {
+		case "/jobExecution/jobs/job%201":
+			if got, want := r.Method, http.MethodGet; got != want {
+				t.Fatalf("method = %q, want %q", got, want)
+			}
 			sawGet = true
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"job 1","state":"running"}`))
-		case http.MethodDelete:
-			sawDelete = true
-			w.WriteHeader(http.StatusNoContent)
+		case "/jobExecution/jobs/job%201/state?value=canceled":
+			if got, want := r.Method, http.MethodPut; got != want {
+				t.Fatalf("method = %q, want %q", got, want)
+			}
+			sawStateUpdate = true
+			w.WriteHeader(http.StatusOK)
 		default:
-			t.Fatalf("method = %q, want GET or DELETE", r.Method)
+			t.Fatalf("unexpected request URI = %q", r.RequestURI)
 		}
 	}))
 	defer server.Close()
@@ -131,8 +134,8 @@ func TestGetAndCancelJobExecutionJobEscapeID(t *testing.T) {
 	if err := client.CancelJobExecutionJob(t.Context(), "job 1"); err != nil {
 		t.Fatalf("CancelJobExecutionJob() error = %v", err)
 	}
-	if !sawGet || !sawDelete {
-		t.Fatalf("sawGet=%t sawDelete=%t, want both true", sawGet, sawDelete)
+	if !sawGet || !sawStateUpdate {
+		t.Fatalf("sawGet=%t sawStateUpdate=%t, want both true", sawGet, sawStateUpdate)
 	}
 }
 

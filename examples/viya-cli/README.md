@@ -2,378 +2,279 @@
 
 [![中文文档](https://img.shields.io/badge/docs-中文-blue)](README.zh.md)
 
-`viya-cli` is a small CLI example for agent frameworks that need to execute SAS
-code on SAS Viya, discover and manage CAS data assets, use Viya files, submit
-asynchronous Job Execution or Batch jobs, and orchestrate Compute-based
-workflow plans.
+`viya-cli` is a SAS Viya CLI for clinical statistical programming. It supports
+three paths with one binary:
 
-It reads configuration from flags, environment variables, and local SAS CLI-style
-files:
+- **Statisticians** run and debug SAS programs in an explicit Viya environment
+  and Compute context, then collect logs, listings, ODS files, and evidence.
+- **CI and schedulers** run unattended with injected credentials, versioned
+  machine-readable output, QC gates, and non-overwriting run directories.
+- **Agents** (for example OpenCode with the embedded `clinical-stats` skill)
+  inspect bounded summaries, query preserved IDs, and plan/verify artifacts
+  without pretending a completed job is a QC pass.
 
-- `~/.sas/config.json`
-- `~/.sas/credentials.json`
-- `~/.viya-cli/workflow.yaml` or `~/.viya-cli/workflow.json` for user-level workflow defaults
-
-The parser accepts both simple top-level keys and common profile containers such
-as `profiles`, `contexts`, and `credentials`.
-
-Project workflow files are separate from user workflow config:
-
-- Project workflow files describe one run, its DAG shape, Compute context defaults, file paths, and output artifacts.
-- User workflow config provides user-level Compute context defaults, `autoexec`, `preCode`, `postCode`, and non-secret variables.
-- Project workflow `contextId`/`contextName` overrides user workflow context defaults for that run.
+The CLI reuses the root `github.com/dingdayu/go-viya` typed client, context
+handling, pagination, typed errors, and same-origin hyperlink checks. It does not
+replace SAS Studio as the flow editor or Viya Job Execution as the scheduler.
 
 ## Install
 
-From the repository root:
+Use a versioned release asset and verify its checksum:
+
+```bash
+tar -xzf viya-cli_v0.10.0_linux_amd64.tar.gz
+sha256sum -c viya-cli_v0.10.0_linux_amd64.tar.gz.sha256
+./viya-cli --version
+```
+
+Source builds remain supported:
 
 ```bash
 cd examples/viya-cli
 go install .
 ```
 
-Or, from the same directory, run without installing:
+Release artifacts are built by `scripts/package-cli.sh`. `MODE=module` builds
+without the local `replace` and is the release gate once the matching SDK
+version is published; `MODE=workspace` is the development and CI smoke-test
+path. The workflow uploads artifacts and does not publish a GitHub Release.
+
+## Authentication and environment
+
+Humans should complete the official login in their own terminal:
 
 ```bash
-go run . run --code "data _null_; put 'hello from viya-cli'; run;"
+sas-viya auth login --profile clinical
+viya-cli auth status --profile clinical
 ```
 
-## Configuration
-
-Environment variables override `~/.sas` files:
+For CI, inject a token or client credentials from a managed secret store.
+The CLI reads the official `~/.sas` cache read-only and never refreshes, repairs,
+or logs out the cache. It does not claim SSO or automatic refresh.
 
 ```bash
-export VIYA_BASE_URL="https://example.viya.sas.com"
-export VIYA_CLIENT_ID="go-viya"
-export VIYA_USERNAME="my-user"
-export VIYA_PASSWORD="my-password"
-export VIYA_COMPUTE_CONTEXT_NAME="SAS Job Execution compute context"
+viya-cli auth status --check              # one read-only identity request
+viya-cli auth status --sas-config-dir /managed/sas -o json
+viya-cli --ca-cert /etc/pki/enterprise-ca.pem run --file program.sas
 ```
 
-Supported authentication inputs:
+Endpoint and authentication are selected as one group. A profile token is never
+sent to a different explicit endpoint. Ambiguous profiles, missing profiles,
+corrupt cache files, and expired tokens fail with redacted, actionable errors.
+Password grant depends on the deployment's SAS Logon policy. TLS verification
+is always enabled.
 
-- `VIYA_ACCESS_TOKEN` / `SAS_ACCESS_TOKEN`
-- `VIYA_CLIENT_ID` and `VIYA_CLIENT_SECRET`
-- `VIYA_USERNAME` and `VIYA_PASSWORD`, optionally with `VIYA_CLIENT_ID` and `VIYA_CLIENT_SECRET`
-
-Supported configuration inputs:
-
-- `VIYA_BASE_URL`, `SAS_VIYA_URL`, `SAS_SERVICES_ENDPOINT`, or `SAS_BASE_URL`
-- `VIYA_COMPUTE_CONTEXT_ID` or `VIYA_COMPUTE_CONTEXT_NAME`
-- `VIYA_PROFILE` or `SAS_PROFILE`
-
-The equivalent values can also be passed with flags such as `-base-url`,
-`-context-id`, `-context-name`, `-username`, `-password`, and `-access-token`.
-
-Workflow command flags accept the same connection settings plus `--max-parallel`,
-`--keep-session`, `--include-output`, and `--user-config`.
-
-## Usage
-
-Execute inline SAS code:
+Discover Compute contexts without creating a session:
 
 ```bash
-viya-cli run --code "data _null_; put 'hello'; run;"
+viya-cli compute contexts -o json
 ```
 
-Execute a local SAS program:
+Resolution priority is flags, workflow project config, user config, environment,
+then profile. An explicit `--context-name` is not overridden by a lower-priority
+ID. Ambiguous names stop and list candidates. With no selector and several
+contexts, the CLI stops instead of choosing the first one.
+
+## Choose a command
+
+| Task | Command | Execution model |
+| --- | --- | --- |
+| Run one SAS program now | `run` | Synchronous Compute job in a session |
+| Run Git-managed SAS steps | `workflow` | Local YAML/JSON plan, one Compute job per step |
+| Submit ad hoc asynchronous code | `jobs submit` | Job Execution service |
+| Run an already deployed Studio flow | `jobs execute --request-id <id>` | Persisted Job Execution request |
+| Isolated launcher + file set | `batch run` | Batch context, file set, STDOUT/STDERR/files |
+| Review Studio-generated code | `studio export-code` | Writes code only; never executes |
+| Create a dashboard from an approved template | `reports plan` / `reports create` | Visual Analytics report operations |
+| Render a dashboard | `reports preview` | PNG/PDF, optional object scope |
+
+`run`/`workflow` use Compute sessions. `jobs` uses Job Execution. `batch` needs a
+Batch context and file set and cannot share WORK or macros. `reports` writes
+Visual Analytics reports, not ODS TLF files.
+
+## Run, QC, and evidence
 
 ```bash
-viya-cli run --file ./program.sas
+viya-cli run --file program.sas --artifact-dir ./artifacts/run-001 -o json
+viya-cli run --file program.sas --qc strict --print-log
 ```
 
-Read SAS code from stdin:
+The result separates execution, QC, and evidence:
+
+- `status`: `succeeded`, `warning`, `failed`, `canceled`, `timedOut`, `unknown`
+- `qc.status`: `passed`, `failed`, `incomplete`, `not_run`
+- `evidence.log.status`: `complete`, `partial`, `empty`, `missing`, `not_requested`
+- `jobConditionKnown` and `syscc`: unknown SYSCC is not reported as 0
+- `diagnostics`, `warnings`, `resume`, `artifactDir`, `errorCode`, `phase`
+
+Default QC is `errors`: a Compute job that reports `completed` but whose log has
+a SAS `ERROR` fails. `--qc warnings` (or the legacy `--fail-on-warning`) also
+fails on warnings. `--qc strict` requires complete log evidence. `--qc off`
+records diagnostics without gating.
+
+Logs are read from the documented typed collection with pagination, with a
+verified text fallback. The result distinguishes empty, missing, partial, and
+complete evidence. A last-page warning is included. A missing or truncated log
+never passes strict QC.
+
+`--artifact-dir` must be new or empty. The CLI creates a unique run directory,
+takes an exclusive lock, and refuses concurrent or reused output. A failed run
+still preserves the program, collected evidence, result, manifest, and IDs.
+`manifest.json` records schema version, run ID, actual context, session/job IDs,
+relative paths, SHA-256 hashes, evidence status, QC, and errors. A missing log is
+recorded as missing, not written as an empty complete log. Hashes verify content;
+they are not a tamper-proof audit system or a regulatory release approval.
+
+## Batch and expected ODS files
 
 ```bash
-cat ./program.sas | viya-cli run --file -
+viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
+  --artifact-dir ./artifacts/tlf-001 \
+  --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
 ```
 
-Keep the Compute session after execution:
+The SAS program generates RTF/PDF with ODS. The CLI collects declared files from
+the Batch file set, verifies name/size/hash, and records the source job. Results
+separate SAS execution (`status`) from `deliverables` (`collected`, `missing`,
+`unreadable`, `incomplete`, `unsupported`). The file set is kept while a job may
+still use it, after a timeout or unknown state, and until expected files are
+collected. A completed job with missing output is not a deliverable success.
+Do not assume a remote file automatically appears in the Viya Files Service.
+
+## Workflow plans
 
 ```bash
-viya-cli run --file ./program.sas --keep-session
+viya-cli workflow validate --file workflow.yaml   # syntax and schema only
+viya-cli workflow check --file workflow.yaml      # files, paths, output conflicts
+viya-cli workflow run --file workflow.yaml --artifact-dir ./artifacts/wf-001 -o json
 ```
 
-The command exits non-zero on failure. By default it writes console-friendly
-text. Use `-o json` when an agent or script needs the full machine-readable
-result, including Compute context, session, job, final state, condition code,
-diagnostics, log text, and listing text.
+`workflow` is a local Git-managed Compute plan, not a Studio flow. Serial steps
+share the default session; isolated parallel branches get separate sessions.
+Shared sessions share WORK and macros. Output paths may not escape the plan
+directory. Local paths are not automatically visible on the remote host.
+Top-level `outputs` may declare expected remote files; Compute/workflow
+collection is reported as `unsupported` until the target deployment's channel is
+verified, so no files are claimed as collected.
 
-Capture diagnostics and auditable artifacts with `run`:
+## Studio flows and code review
 
 ```bash
-viya-cli run --file ./program.sas -o json
-viya-cli run --file ./program.sas --artifact-dir ./artifacts/run-001 -o json
-viya-cli run --code "proc print data=sashelp.class(obs=5); run;" --include-notes
-viya-cli run --file ./program.sas --fail-on-warning -o json
+viya-cli jobs requests --limit 20
+viya-cli jobs execute --request-id <id> --artifact-dir ./artifacts/flow-001 -o json
 ```
 
-`run` returns ERROR/WARNING diagnostics (and NOTE lines with `--include-notes`)
-plus the log/listing. With `--artifact-dir` it writes `program.sas`, `log.txt`,
-`listing.txt`, `result.json`, and `manifest.json` (`"kind": "run"`). The manifest
-records SHA-256 hashes, context/session/job IDs, state, condition code, and
-diagnostic count for traceability. `--fail-on-warning` makes warning-only logs
-fail the command. A failed run still leaves a traceable program and log behind.
-
-Workflows can also capture a bundle:
+`jobs execute` uses the official “submit the specified job request” operation.
+It records the request ID, version/modified time, actual job ID, log evidence,
+and artifacts. It never submits inline code, picks a request by name, replaces a
+request, or redeploys a flow. Editing the original `.flw` requires redeployment
+in Studio before this command sees the new version.
 
 ```bash
-viya-cli workflow run --file ./examples/workflow.yaml --artifact-dir ./artifacts/wf-001 -o json
+viya-cli studio export-code --source content \
+  --path "/Users/me/flow.flw" --media-type application/vnd.sas.dataflow \
+  --out ./review/generated.sas
 ```
 
-The workflow bundle contains `manifest.json`, `result.json`, a copy of the plan
-(`plan.yaml` or `plan.json`), and `steps/NN-name/{program,log,listing,result}`
-for every executed step. The manifest records plan and step SHA-256 hashes,
-sessions, job IDs, states, and condition codes.
+`studio export-code` writes generated SAS to a user-specified path and does not
+execute, deploy, or modify the source. Generated code is for review and
+debugging; changing context, session, or external dependencies may make a rerun
+non-equivalent.
 
-Install or inspect the bundled agent skill:
+## Visual Analytics dashboards
+
+```bash
+viya-cli reports plan --file dashboard.yaml -o json     # zero writes
+viya-cli reports create --file dashboard.yaml -o json
+viya-cli reports preview --id <report-id> --format png --out ./preview/dashboard.png
+```
+
+`plan` parses a versioned, declarative spec and prints the target folder, data
+source, parameters, object plan, writes, and capability boundaries. It performs
+no HTTP requests. `create` copies an approved template with
+`resultNameConflict=abort` (never overwriting the template or an existing
+report), applies `updateData`/`setParameterValue` to the new report, then reads
+the new content back to verify the actual binding. If the binding or parameter
+cannot be verified, it fails instead of reporting “verified usable”.
+
+From-scratch mode is limited to approved summary tables and `barChart`,
+`pieChart`, and `listTable` objects. Other object types are rejected as outside
+the verified capability boundary. `reports preview` supports PNG/PDF and an
+optional object label. Unsupported filters and failed renders fail; there is no
+silent fallback to an unfiltered or whole-report export. PDF export may be
+asynchronous on some deployments and is reported as pending.
+
+A dashboard is an operational/QC product. It is separate from formal ODS TLF
+files.
+
+## Skills
+
+The binary embeds a self-contained `clinical-stats` skill and references:
 
 ```bash
 viya-cli skills list
+viya-cli skills install --project   # ./.opencode/skills
+viya-cli skills install --user      # ~/.config/opencode/skills
 viya-cli skills install --dir ./skills
-viya-cli skills install --dir ~/.config/opencode/skills
-viya-cli skills install --dir .claude/skills
 ```
 
-The `clinical-stats` skill documents the run/artifact workflow, safety rules,
-and common SDTM/ADaM/TLF tasks for AI agents.
+Installation never overwrites modified files without `--force`, and an identical
+reinstall is idempotent. OpenCode discovers directory skills as
+`.opencode/skills/clinical-stats/SKILL.md` and loads them with `@clinical-stats`.
 
+## Output contract
 
-### Runtime and session semantics
+- Text is a bounded human summary: status, QC, diagnostics, IDs, artifact
+  location, and warnings. `--print-log` prints full log/listing text.
+- `-o json` is the stable machine interface. `schemaVersion` is versioned; new
+  fields may be added.
+- `ok` is not sufficient on its own. Check `status`, `qc.status`,
+  `evidence.*.status`, `deliverables`, `errorCode`, and `phase`.
+- Exit codes: 0 pass, 1 general failure, 2 usage/preflight, 3 authentication,
+  4 QC gate, 5 artifact/evidence.
+- Raw file content (for example `files download`) is not a structured JSON
+  result.
 
-- `run` executes SAS and returns ERROR/WARNING diagnostics (optional NOTE
-  lines); it is not an interactive breakpoint debugger and there is no local SAS
-  syntax dry-run.
-- Each `run` invocation creates a new Compute session by default and deletes it
-  afterward unless `--keep-session` is set.
-- `--session-id <id>` reuses an existing Compute session instead of creating
-  one; the CLI never deletes a caller-provided session. Use it to run multiple
-  code chunks against the same WORK tables and global macro variables.
-- `workflow` creates one Compute job per step. By default, serial steps share
-  one session while each parallel branch gets an isolated session. Session
-  behavior is controlled by `sessionMode` (workflow or group) and
-  `--session-mode`:
+## Migration notes
 
-  | Mode | Serial steps | Parallel groups |
-  | --- | --- | --- |
-  | `auto` (default) | share the workflow session | one isolated session per branch |
-  | `shared` | share the workflow session | reuse the workflow session and run one item at a time |
-  | `isolated` | one fresh session per step | one isolated session per branch |
+- `run` text output is now a summary. Use `--print-log` for the previous full
+  log/listing stream.
+- Default QC now fails a completed Compute job with SAS `ERROR`. Use `--qc off`
+  to restore diagnostic-only behavior.
+- `jobs cancel` updates job state (`PUT .../state?value=canceled`) instead of
+  deleting the job record.
+- `session cleanup` previews by default; pass `--apply` to delete. Active
+  sessions and unverified owners are skipped.
+- With several visible Compute contexts and no selector, `run`/`workflow` now
+  stop and list candidates instead of choosing the first one.
+- `--artifact-dir` now requires a new or empty directory and takes a lock.
 
-  `--max-parallel` sets the concurrency cap for isolated groups. A parallel
-  group can override it with `parallel.maxParallel`. `sessionMode: shared`
-  requires `maxParallel: 1`; the CLI also serializes a shared group and emits a
-  warning if a larger cap was requested.
-- In `isolated` mode no workflow anchor session is created unless a step or
-  group explicitly asks for `shared`; `sessionId` may therefore be empty and the
-  per-step sessions are listed in `sessions`.
-- Every created session is recorded in the workflow result under `sessions`,
-  including its role and whether it was deleted or kept. `--keep-session` keeps
-  every session created by the run.
-- Kept or interrupted sessions are reclaimed explicitly:
+## Target-environment verification matrix
 
-  ```bash
-  viya-cli session list --filter-name viya-cli-
-  viya-cli session get --id <session-id>
-  viya-cli session delete --id <session-id>
-  viya-cli session cleanup --filter-name viya-cli- --older-than 2h --dry-run
-  viya-cli session cleanup --filter-name viya-cli- --older-than 2h
-  ```
+The following are implemented and unit-tested against local HTTP contracts, but
+must still be verified on the target SAS Viya version, license, and permissions:
 
-  `session cleanup` requires `--filter-name`, `--older-than`, or both so it
-  cannot accidentally delete every visible session.
+| Area | Local verification | Pending target verification |
+| --- | --- | --- |
+| Official `sas-viya` cache | Tolerant parser, profiles, expiry, read-only, mismatch tests | Exact path/format for the installed official CLI version |
+| Compute context/session | Priority, ambiguity, pair checks, session reuse | Whether the deployment exposes a session→context link |
+| Compute log/listing | Typed paging, fallback, empty/missing/partial, last-page warning | Media types and paging behavior of the target Compute version |
+| Job Execution | Request submit, state update, `logLocation`, same-origin | Provider log media type and async behavior |
+| Batch | Return code, timeout keep, expected file collection | File set output layout and permissions |
+| Studio code export | Request/response contract, no execution | `getGeneratedCode` availability and path semantics |
+| VA template create | Copy, abort conflict, binding read-back | Report operation support, parameter observability, preview/PDF async |
+| Skill install | Files, idempotency, conflicts, OpenCode layout | OpenCode discovery in the user's installed version |
 
-Discover CAS servers, caslibs, tables, columns, and sample rows:
+## Examples
 
-```bash
-viya-cli cas servers
-viya-cli cas caslibs --server cas-shared-default
-viya-cli cas tables --server cas-shared-default --caslib Public
-viya-cli cas table-info --server cas-shared-default --caslib Public --table HMEQ
-viya-cli cas columns --server cas-shared-default --caslib Public --table HMEQ
-viya-cli cas rows --server cas-shared-default --caslib Public --table HMEQ --limit 25
-```
+Synthetic data only. No real tenant URLs, credentials, study data, or production
+logs belong in this repository.
 
-CAS discovery commands default to table-like text. Use `-o json` to write
-`{ "ok": true, "data": ... }` on success and `{ "ok": false, "error": "..." }`
-on failure.
+- `examples/workflow.yaml`, `examples/workflow.json`: Compute workflow plans
+- `examples/dashboard.yaml`: Visual Analytics template spec
+- `report.schema.json`: dashboard spec schema
+- `workflow.schema.json`, `workflow-user.schema.json`: workflow schemas
+- `skills/clinical-stats/`: embedded agent skill and references
 
-Upload and promote CAS data:
-
-```bash
-viya-cli data upload-csv --server cas-shared-default --caslib Public --table HMEQ_UPLOAD --file ./hmeq.csv
-cat ./hmeq.csv | viya-cli data upload-csv --server cas-shared-default --caslib Public --table HMEQ_UPLOAD --file -
-viya-cli data promote --server cas-shared-default --caslib Public --table HMEQ_UPLOAD
-```
-
-Use the Viya Files Service:
-
-```bash
-viya-cli files list --limit 50
-viya-cli files list --filter-name report
-viya-cli files upload --name report.txt --file ./report.txt --content-type text/plain
-viya-cli files download --id file-id
-```
-
-Submit and inspect Job Execution service jobs:
-
-```bash
-viya-cli jobs submit --code "proc options; run;" --name options-check
-viya-cli jobs submit --file ./program.sas --context-name "SAS Job Execution compute context"
-viya-cli jobs list --limit 20
-viya-cli jobs status --id job-id
-viya-cli jobs log --id job-id
-viya-cli jobs cancel --id job-id
-
-viya-cli reports list --limit 20
-viya-cli reports get --id report-id
-```
-
-Run and inspect SAS Viya Batch service jobs:
-
-```bash
-viya-cli batch contexts
-viya-cli batch contexts --name "SAS Batch"
-viya-cli batch run --file ./program.sas --context-name "SAS Batch"
-viya-cli batch run --code "proc options; run;" --context-name "SAS Batch" --keep-file-set -o json
-viya-cli batch jobs --limit 20
-viya-cli batch status --id batch-job-id
-viya-cli batch output --id batch-job-id
-viya-cli batch cancel --id batch-job-id
-viya-cli batch delete --id batch-job-id
-```
-
-Lower-level Batch primitives:
-
-```bash
-viya-cli batch file-set create --context-id batch-context-id
-viya-cli batch file upload --file-set fs-id --name program.sas --file ./program.sas
-viya-cli batch files --file-set fs-id
-viya-cli batch submit --file-set fs-id --program program.sas --wait --include-output
-viya-cli batch file download --file-set fs-id --name program.log --out ./program.log
-viya-cli batch file-set delete --id fs-id
-```
-
-`batch run` is the convenience path: it creates a file set, uploads the
-program, submits a job, waits for a terminal state, and collects
-STDOUT/STDERR. It keeps the batch job record for audit, deletes the file set
-after the run unless `--keep-file-set` is set, and never deletes the file set
-when `--wait=false`. Batch jobs do not share WORK tables or macros.
-
-Validate and run workflow plans:
-
-```bash
-viya-cli workflow validate --file ./examples/workflow.yaml
-viya-cli workflow run --file ./examples/workflow.yaml
-viya-cli workflow run --file ./examples/workflow.json -o json
-viya-cli workflow run --file ./examples/workflow.yaml --session-mode isolated --max-parallel 4
-viya-cli workflow run --file ./examples/workflow.yaml --artifact-dir ./artifacts/wf-001 -o json
-```
-
-Workflow files use a simple shape:
-
-- `steps` at the top level run in serial order.
-- A nested array inside `steps` runs its child work items in parallel with the workflow `maxParallel` cap.
-- A `parallel` object gives per-group control: `parallel.steps`, `parallel.maxParallel`, and `parallel.sessionMode`.
-- Each work item can define `name`, `file`/`work`/`path`, `code`, `log`, `listing`, `sessionMode`, and `variables`.
-- `file`, `work`, and `path` are resolved relative to the workflow file directory.
-- File-backed work items also receive `_SASPROGRAMFILE` and `_SASPROGRAMDIR` so SAS code can derive relative paths the same way the SAS VS Code extension does.
-- `log` and `listing` are output artifact paths relative to the workflow file directory.
-- `sessionMode` can be set on the workflow, in `defaults`, on a serial step, or on a `parallel` group. Do not set it on work items inside a parallel group.
-
-Example with a controlled parallel group:
-
-```yaml
-version: 1
-name: quality-check
-sessionMode: auto
-maxParallel: 2
-steps:
-  - name: prepare
-    file: sas/prepare.sas
-  - parallel:
-      maxParallel: 4
-      sessionMode: isolated
-      steps:
-        - name: profile-customers
-          file: sas/profile_customers.sas
-        - name: profile-orders
-          file: sas/profile_orders.sas
-  - name: publish
-    file: sas/publish.sas
-```
-
-See `workflow.schema.json` and `workflow-user.schema.json` for the supported fields.
-
-## Command boundaries
-
-The commands map to different SAS Viya execution models. Pick the narrowest one
-that matches the task.
-
-| Command | Execution model | Session/file set | Typical use |
-| --- | --- | --- | --- |
-| `run` | One synchronous Compute job in a transient session, with diagnostics and an optional artifact bundle | Session created and deleted per call; `--session-id` reuses; `--keep-session` keeps | Ad hoc code, quick checks, QC gates, agent tool calls |
-| `workflow` | Client-side plan: one Compute job per step, serial and parallel groups | Mode-controlled sessions; see `sessionMode` | Repeatable multi-file project orchestration |
-| `jobs` | SAS Viya Job Execution service (`/jobExecution/jobs`) | No Compute session; the job is a persisted service resource | Asynchronous, service-managed submissions |
-| `batch` | SAS Viya Batch service (`/batch/...`) | Requires a batch file set and batch context; isolated process per job | Kubernetes-launched batch programs, cold-start isolation |
-
-### Batch vs. Job Execution
-
-They look similar from a shell (`submit`, poll, read output), but they are not
-interchangeable:
-
-- `jobs submit` takes SAS code inline and creates a Job Execution job. The
-  service owns the job definition and log; there is no file set upload.
-- `batch` requires a batch context, a file set, and a program file uploaded into
-  that file set. Output arrives as STDOUT/STDERR through the Batch API, and
-  output/log/list files live in the file set. Batch runs are isolated processes,
-  so they cannot reuse WORK tables or macro state across jobs.
-- Use `jobs` for service-managed asynchronous SAS execution. Use `batch` when
-  the deployment expects the Batch service, when code and companion input files
-  must travel together, or when the job must run as an isolated launcher process.
-
-### Viya-native steps and flows
-
-SAS Studio flows, job flows, and other Viya-native step/flow objects are
-server-side artifacts. `viya-cli` does not create, edit, upload, or execute
-those objects. `viya-cli workflow` is a local YAML/JSON plan executed by this
-CLI through the Compute API; it is not a Viya flow definition and produces no
-Viya flow object. If a task requires editing or running a Viya-native flow, use
-the Viya UI or the corresponding service API rather than `workflow`.
-
-## Agent Integration
-
-Agents should treat this CLI as a tool with one primary synchronous execution
-operation:
-
-```bash
-viya-cli run --file path/to/program.sas
-```
-
-Use `-code` for generated short programs and `-file -` when the agent streams
-code through stdin. Use `-o json` for machine parsing, then inspect:
-
-- `ok`
-- `state`
-- `jobConditionCode`
-- `log`
-- `listing`
-- `artifactDir`
-- `error`
-
-Use `viya-cli jobs submit` when the user explicitly wants asynchronous Job
-Execution service behavior. Use `viya-cli batch run` when the deployment expects
-the Batch service or the program needs its own isolated batch file set. Use
-`viya-cli workflow run` when the user wants a repeatable project workflow with
-multiple Compute jobs and explicit session control.
-
-The CLI intentionally does not print secrets and is designed to be called from
-modern agent frameworks, shell tools, or MCP-style wrappers.
-
-## Agent Skill
-
-This directory includes an agent skill guide at `SKILLS.md`. Keep it in this
-repository as the documented agent workflow for `viya-cli`.
-
-Remaining sas-mcp-server replacement work is tracked in `todo.md`. Runtime
-execution for this example is Go-only and goes through `viya-cli`.
+See [SKILLS.md](SKILLS.md) for the agent workflow and
+[llms.txt](llms.txt) for the compact agent index.

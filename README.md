@@ -161,42 +161,41 @@ See `examples/` for complete custom provider and workflow examples.
 
 ### viya-cli
 
-`viya-cli` is a CLI tool for executing SAS code on SAS Viya, discovering and managing
-CAS data assets, using the Viya Files Service, submitting Job Execution jobs, and
-orchestrating Compute-based workflow plans. It is designed for agent frameworks,
-CI/CD pipelines, and interactive use.
+`viya-cli` is a SAS Viya CLI for clinical statistical programming. It runs SAS
+on Compute, runs Git-managed workflow plans and deployed Studio flow requests,
+collects Batch ODS deliverables, and creates approved Visual Analytics dashboards
+from templates. It supports statisticians, unattended CI, and agents through one
+versioned binary.
 
 ```bash
-# Install from repository root
-cd examples/viya-cli
-go install .
+# Use a versioned release asset (or go install from examples/viya-cli)
+viya-cli --version
+viya-cli auth status                   # side-effect-free profile/auth check
+viya-cli compute contexts               # read-only context discovery
 
-# Run SAS code inline
-viya-cli run --code "data _null_; put 'hello from viya-cli'; run;"
+# Run SAS with a QC gate and evidence bundle
+viya-cli run --file ./program.sas --artifact-dir ./artifacts/run-001 -o json
+viya-cli run --file ./program.sas --qc strict --print-log
 
-# Run a local SAS program
-viya-cli run --file ./program.sas
-
-# Keep the Compute session after execution
-viya-cli run --file ./program.sas --keep-session
-
-# Discover CAS servers
-viya-cli cas servers
-
-# List Viya files
-viya-cli files list --limit 50
-
-# Submit a Job Execution job
-viya-cli jobs submit --code "proc options; run;" --name options-check
-
-# Validate and run a workflow plan
+# Run a local workflow plan, or a deployed Studio flow request
 viya-cli workflow validate --file ./examples/workflow.yaml
+viya-cli workflow check --file ./examples/workflow.yaml
 viya-cli workflow run --file ./examples/workflow.yaml -o json
+viya-cli jobs execute --request-id <deployed-request-id> -o json
+
+# Collect expected Batch ODS files
+viya-cli batch run --file ./tlf.sas --context-name "SAS Batch" \
+  --expect-file output/ae.rtf --artifact-dir ./artifacts/tlf-001 -o json
+
+# Install the embedded agent skill for OpenCode
+viya-cli skills install --project   # ./.opencode/skills
 ```
 
-Use `-o json` for machine-readable output. See
-[examples/viya-cli/README.md](examples/viya-cli/README.md) for complete
-documentation, configuration, and agent integration guidance.
+Results separate execution status, QC status, evidence completeness, and
+deliverables. A completed job is not a QC pass. See
+[examples/viya-cli/README.md](examples/viya-cli/README.md) for the command
+selection table, migration notes, and the target-environment verification
+matrix.
 
 ## API Basis
 

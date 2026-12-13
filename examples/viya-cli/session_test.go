@@ -51,7 +51,7 @@ func TestSessionCleanupDryRunAndDelete(t *testing.T) {
 	}
 
 	stdout, _, err = executeCLI("session", "--base-url", server.URL, "--access-token", "test-token", "-o", "json",
-		"cleanup", "--filter-name", "viya-cli-")
+		"cleanup", "--filter-name", "viya-cli-", "--apply")
 	if err != nil {
 		t.Fatalf("cleanup error = %v, stdout = %s", err, stdout)
 	}
@@ -161,6 +161,8 @@ func TestRunFailureStillWritesArtifacts(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1":
+			_, _ = w.Write([]byte(`{"id":"session-1","state":"idle"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/compute/sessions/session-1/jobs":
 			_, _ = w.Write([]byte(`{"id":"job-1"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1":
@@ -190,7 +192,10 @@ func TestRunFailureStillWritesArtifacts(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &body); err != nil {
 		t.Fatalf("decode stdout: %v", err)
 	}
-	if body.OK || !strings.Contains(body.Error, "failed") {
-		t.Fatalf("result = %#v, want failed run", body)
+	if body.OK || body.Status != statusFailed {
+		t.Fatalf("result = %#v, want failed status", body)
+	}
+	if len(body.Diagnostics) == 0 || body.Evidence.Log.Status != evidenceComplete {
+		t.Fatalf("result = %#v, want preserved diagnostics and complete log evidence", body)
 	}
 }

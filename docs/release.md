@@ -140,6 +140,19 @@ deprecation window are in [`docs/compatibility.md`](compatibility.md).
 - To withdraw a release, add `retract vX.Y.Z` to `go.mod` and publish a new patch.
   Deleting a tag does not withdraw a version the module proxy already cached.
 
+## CLI Release Artifacts
+
+`examples/viya-cli` has a separate artifact workflow
+(`.github/workflows/cli-release.yml`) that builds a versioned binary archive and
+SHA-256 checksum, then smoke-tests `--version`. It uploads workflow artifacts and
+does not publish a GitHub Release, Homebrew tap, or registry. Go module tags
+remain the library release mechanism.
+
+`examples/viya-cli/scripts/package-cli.sh` supports `MODE=workspace` (development
+and CI smoke test, using the local module replace) and `MODE=module` (release
+gate, no checkout or local replace). `MODE=module` requires the matching
+`github.com/dingdayu/go-viya` version to be published first.
+
 ## When to Reintroduce GoReleaser
 
 This repository ships a library, so a tag is the whole release and GoReleaser has
