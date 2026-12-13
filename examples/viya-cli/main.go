@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"time"
+	"os/signal"
+	"syscall"
 
 	"github.com/dingdayu/go-viya"
 )
@@ -20,39 +21,33 @@ func (p staticTokenProvider) Token(context.Context) (string, error) {
 	return string(p), nil
 }
 
-type cliConfig struct {
-	BaseURL       string
-	ClientID      string
-	ClientSecret  string
-	Username      string
-	Password      string
-	AccessToken   string
-	ContextID     string
-	ContextName   string
-	SessionID     string
-	Profile       string
-	SASConfigDir  string
-	Timeout       time.Duration
-	PollInterval  time.Duration
-	KeepSession   bool
-	IncludeOutput bool
-	Output        string
-}
-
 type runResult struct {
-	OK               bool            `json:"ok"`
-	ContextID        string          `json:"contextId,omitempty"`
-	ContextName      string          `json:"contextName,omitempty"`
-	SessionID        string          `json:"sessionId,omitempty"`
-	JobID            string          `json:"jobId,omitempty"`
-	State            string          `json:"state,omitempty"`
-	JobConditionCode int             `json:"jobConditionCode"`
-	Log              string          `json:"log,omitempty"`
-	Listing          string          `json:"listing,omitempty"`
-	Diagnostics      []sasDiagnostic `json:"diagnostics,omitempty"`
-	ArtifactDir      string          `json:"artifactDir,omitempty"`
-	Warnings         []string        `json:"warnings,omitempty"`
-	Error            string          `json:"error,omitempty"`
+	SchemaVersion     int             `json:"schemaVersion"`
+	OK                bool            `json:"ok"`
+	RunID             string          `json:"runId,omitempty"`
+	ContextID         string          `json:"contextId,omitempty"`
+	ContextName       string          `json:"contextName,omitempty"`
+	ContextSource     string          `json:"contextSource,omitempty"`
+	SessionID         string          `json:"sessionId,omitempty"`
+	SessionReused     bool            `json:"sessionReused,omitempty"`
+	JobID             string          `json:"jobId,omitempty"`
+	State             string          `json:"state,omitempty"`
+	Status            string          `json:"status,omitempty"`
+	JobConditionCode  int             `json:"jobConditionCode"`
+	JobConditionKnown bool            `json:"jobConditionKnown"`
+	SYSCC             *int            `json:"syscc,omitempty"`
+	Log               string          `json:"log,omitempty"`
+	Listing           string          `json:"listing,omitempty"`
+	Diagnostics       []sasDiagnostic `json:"diagnostics,omitempty"`
+	QC                qcSummary       `json:"qc"`
+	Evidence          evidenceBundle  `json:"evidence"`
+	ArtifactDir       string          `json:"artifactDir,omitempty"`
+	ArtifactError     string          `json:"artifactError,omitempty"`
+	ErrorCode         string          `json:"errorCode,omitempty"`
+	Phase             string          `json:"phase,omitempty"`
+	Resume            *resumeInfo     `json:"resume,omitempty"`
+	Warnings          []string        `json:"warnings,omitempty"`
+	Error             string          `json:"error,omitempty"`
 }
 
 type casResult struct {
@@ -79,6 +74,8 @@ type runOptions struct {
 	artifactDir   string
 	includeNotes  bool
 	failOnWarning bool
+	qcPolicy      string
+	printLog      bool
 	cfg           cliConfig
 }
 
@@ -103,6 +100,9 @@ type reportsOptions struct {
 }
 
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	cmd := newRootCommand(cliIO{
 		stdout: os.Stdout,
 		stderr: os.Stderr,
@@ -110,7 +110,7 @@ func main() {
 	})
 	cmd.SetArgs(os.Args[1:])
 
-	if err := cmd.Execute(); err != nil {
+	if err := cmd.ExecuteContext(ctx); err != nil {
 		var exitErr exitError
 		if errors.As(err, &exitErr) {
 			os.Exit(exitErr.code)

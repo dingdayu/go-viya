@@ -11,9 +11,19 @@ func (c *Client) GetComputeJobLog(ctx context.Context, sessionId string, jobId s
 	return c.getComputeLogLines(ctx, "GetComputeJobLog", "log", sessionId, jobId)
 }
 
+// GetComputeJobLogPage returns one page of log lines for a SAS Viya Compute job.
+func (c *Client) GetComputeJobLogPage(ctx context.Context, sessionId string, jobId string, opts ListOptions) (resp ComputeLogLinesResponse, err error) {
+	return c.getComputeOutputLinesPage(ctx, "GetComputeJobLogPage", "log", sessionId, jobId, opts)
+}
+
 // GetComputeJobListing returns listing lines for a SAS Viya Compute job.
 func (c *Client) GetComputeJobListing(ctx context.Context, sessionId string, jobId string) (resp ComputeLogLinesResponse, err error) {
 	return c.getComputeLogLines(ctx, "GetComputeJobListing", "listing", sessionId, jobId)
+}
+
+// GetComputeJobListingPage returns one page of listing lines for a SAS Viya Compute job.
+func (c *Client) GetComputeJobListingPage(ctx context.Context, sessionId string, jobId string, opts ListOptions) (resp ComputeLogLinesResponse, err error) {
+	return c.getComputeOutputLinesPage(ctx, "GetComputeJobListingPage", "listing", sessionId, jobId, opts)
 }
 
 // GetComputeJobLogText returns the job log as plain text.
@@ -27,6 +37,10 @@ func (c *Client) GetComputeJobListingText(ctx context.Context, sessionId string,
 }
 
 func (c *Client) getComputeLogLines(ctx context.Context, operation string, endpoint string, sessionId string, jobId string) (resp ComputeLogLinesResponse, err error) {
+	return c.getComputeOutputLinesPage(ctx, operation, endpoint, sessionId, jobId, ListOptions{})
+}
+
+func (c *Client) getComputeOutputLinesPage(ctx context.Context, operation string, endpoint string, sessionId string, jobId string, opts ListOptions) (resp ComputeLogLinesResponse, err error) {
 	if err := requireNonEmpty("sessionId", sessionId); err != nil {
 		return resp, err
 	}
@@ -38,6 +52,7 @@ func (c *Client) getComputeLogLines(ctx context.Context, operation string, endpo
 		method: http.MethodGet,
 		path:   c.apiPath("/compute/sessions/%s/jobs/%s/"+endpoint, sessionId, jobId),
 		accept: AcceptCollection,
+		query:  listQuery(opts),
 		result: &resp,
 	})
 	return resp, err

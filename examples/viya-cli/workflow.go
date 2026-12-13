@@ -34,6 +34,8 @@ type workflowOptions struct {
 	sessionMode    string
 	sessionID      string
 	artifactDir    string
+	qcPolicy       string
+	failOnWarning  bool
 }
 
 type workflowFlagOverrides struct {
@@ -59,6 +61,7 @@ type workflowProjectConfig struct {
 	Name        string                  `json:"name,omitempty" yaml:"name,omitempty"`
 	MaxParallel int                     `json:"maxParallel,omitempty" yaml:"maxParallel,omitempty"`
 	SessionMode string                  `json:"sessionMode,omitempty" yaml:"sessionMode,omitempty"`
+	Outputs     []string                `json:"outputs,omitempty" yaml:"outputs,omitempty"`
 	Defaults    workflowProjectDefaults `json:"defaults" yaml:"defaults"`
 	Steps       any                     `json:"steps" yaml:"steps"`
 }
@@ -109,17 +112,26 @@ type workflowDocument struct {
 }
 
 type workflowRunResult struct {
-	OK          bool                  `json:"ok"`
-	Name        string                `json:"name,omitempty"`
-	Path        string                `json:"path,omitempty"`
-	ContextID   string                `json:"contextId,omitempty"`
-	ContextName string                `json:"contextName,omitempty"`
-	SessionID   string                `json:"sessionId,omitempty"`
-	Sessions    []workflowSessionInfo `json:"sessions,omitempty"`
-	Steps       []workflowNodeResult  `json:"steps,omitempty"`
-	ArtifactDir string                `json:"artifactDir,omitempty"`
-	Warnings    []string              `json:"warnings,omitempty"`
-	Error       string                `json:"error,omitempty"`
+	SchemaVersion int                   `json:"schemaVersion"`
+	OK            bool                  `json:"ok"`
+	Name          string                `json:"name,omitempty"`
+	Path          string                `json:"path,omitempty"`
+	RunID         string                `json:"runId,omitempty"`
+	Status        string                `json:"status,omitempty"`
+	ContextID     string                `json:"contextId,omitempty"`
+	ContextName   string                `json:"contextName,omitempty"`
+	ContextSource string                `json:"contextSource,omitempty"`
+	SessionID     string                `json:"sessionId,omitempty"`
+	Sessions      []workflowSessionInfo `json:"sessions,omitempty"`
+	Steps         []workflowNodeResult  `json:"steps,omitempty"`
+	QC            qcSummary             `json:"qc"`
+	Deliverables  deliverableBundle     `json:"deliverables"`
+	ArtifactDir   string                `json:"artifactDir,omitempty"`
+	ArtifactError string                `json:"artifactError,omitempty"`
+	ErrorCode     string                `json:"errorCode,omitempty"`
+	Phase         string                `json:"phase,omitempty"`
+	Warnings      []string              `json:"warnings,omitempty"`
+	Error         string                `json:"error,omitempty"`
 }
 
 // workflowSessionInfo records every Compute session a workflow touched so the
@@ -135,19 +147,24 @@ type workflowSessionInfo struct {
 }
 
 type workflowNodeResult struct {
-	Kind             string               `json:"kind,omitempty"`
-	Name             string               `json:"name,omitempty"`
-	File             string               `json:"file,omitempty"`
-	Path             string               `json:"path,omitempty"`
-	SessionID        string               `json:"sessionId,omitempty"`
-	JobID            string               `json:"jobId,omitempty"`
-	State            string               `json:"state,omitempty"`
-	JobConditionCode int                  `json:"jobConditionCode"`
-	LogPath          string               `json:"logPath,omitempty"`
-	ListingPath      string               `json:"listingPath,omitempty"`
-	Warnings         []string             `json:"warnings,omitempty"`
-	Error            string               `json:"error,omitempty"`
-	Children         []workflowNodeResult `json:"children,omitempty"`
+	Kind              string               `json:"kind,omitempty"`
+	Name              string               `json:"name,omitempty"`
+	File              string               `json:"file,omitempty"`
+	Path              string               `json:"path,omitempty"`
+	SessionID         string               `json:"sessionId,omitempty"`
+	JobID             string               `json:"jobId,omitempty"`
+	State             string               `json:"state,omitempty"`
+	Status            string               `json:"status,omitempty"`
+	JobConditionCode  int                  `json:"jobConditionCode"`
+	JobConditionKnown bool                 `json:"jobConditionKnown"`
+	QC                qcSummary            `json:"qc"`
+	Evidence          evidenceBundle       `json:"evidence"`
+	Diagnostics       []sasDiagnostic      `json:"diagnostics,omitempty"`
+	LogPath           string               `json:"logPath,omitempty"`
+	ListingPath       string               `json:"listingPath,omitempty"`
+	Warnings          []string             `json:"warnings,omitempty"`
+	Error             string               `json:"error,omitempty"`
+	Children          []workflowNodeResult `json:"children,omitempty"`
 
 	// Internal payloads used only when writing an artifact bundle.
 	Program     string `json:"-"`
@@ -170,8 +187,8 @@ func newWorkflowCommand(ioStreams cliIO) *cobra.Command {
 		Short: "Run, validate, and inspect workflow plans",
 	}
 	addConfigFlags(cmd.PersistentFlags(), &opts.cfg)
-	cmd.PersistentFlags().StringVar(&opts.cfg.ContextID, "context-id", "", "Compute context ID")
-	cmd.PersistentFlags().StringVar(&opts.cfg.ContextName, "context-name", "", "Compute context name")
+	cmd.PersistentFlags().Var(&trackedString{target: &opts.cfg.ContextID, set: &opts.cfg.ContextIDSet}, "context-id", "Compute context ID")
+	cmd.PersistentFlags().Var(&trackedString{target: &opts.cfg.ContextName, set: &opts.cfg.ContextNameSet}, "context-name", "Compute context name")
 	cmd.PersistentFlags().DurationVar(&opts.cfg.PollInterval, "poll-interval", opts.cfg.PollInterval, "Compute job polling interval")
 	cmd.PersistentFlags().BoolVar(&opts.cfg.KeepSession, "keep-session", opts.cfg.KeepSession, "Keep the Compute session after the workflow completes")
 	cmd.PersistentFlags().BoolVar(&opts.cfg.IncludeOutput, "include-output", opts.cfg.IncludeOutput, "Include log and listing text in JSON output")
@@ -179,9 +196,12 @@ func newWorkflowCommand(ioStreams cliIO) *cobra.Command {
 	cmd.PersistentFlags().StringVar(&opts.sessionMode, "session-mode", opts.sessionMode, "Compute session strategy: auto, shared, or isolated")
 	cmd.PersistentFlags().StringVar(&opts.sessionID, "session-id", "", "Reuse an existing Compute session as the shared workflow session; it is not deleted")
 	cmd.PersistentFlags().StringVar(&opts.userConfigFile, "user-config", "", "Path to a workflow user config file")
+	cmd.PersistentFlags().StringVar(&opts.qcPolicy, "qc", "", "QC gate: off, errors (default), warnings, or strict")
+	cmd.PersistentFlags().BoolVar(&opts.failOnWarning, "fail-on-warning", false, "Deprecated alias for --qc warnings")
 
 	cmd.AddCommand(newWorkflowRunCommand(ioStreams, opts))
 	cmd.AddCommand(newWorkflowValidateCommand(ioStreams, opts))
+	cmd.AddCommand(newWorkflowCheckCommand(ioStreams, opts))
 	return cmd
 }
 
@@ -190,6 +210,7 @@ func newWorkflowRunCommand(ioStreams cliIO, opts *workflowOptions) *cobra.Comman
 	cmd := &cobra.Command{
 		Use:   "run",
 		Short: "Run a workflow plan",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if file == "" && len(args) > 0 {
 				file = args[0]
@@ -205,7 +226,7 @@ func newWorkflowRunCommand(ioStreams cliIO, opts *workflowOptions) *cobra.Comman
 				contextID:     cmd.Flag("context-id").Changed,
 				contextName:   cmd.Flag("context-name").Changed,
 			}
-			result, err := runWorkflow(ioStreams, *opts, file, overrides)
+			result, err := runWorkflow(cmd.Context(), ioStreams, *opts, file, overrides)
 			if err != nil {
 				return err
 			}
@@ -217,11 +238,144 @@ func newWorkflowRunCommand(ioStreams cliIO, opts *workflowOptions) *cobra.Comman
 	return cmd
 }
 
+func newWorkflowCheckCommand(ioStreams cliIO, opts *workflowOptions) *cobra.Command {
+	var file string
+	cmd := &cobra.Command{
+		Use:   "check",
+		Short: "Check referenced files, paths, and output conflicts before running",
+		Args:  cobra.MaximumNArgs(1),
+		Long: `Run the local pre-run checks for a workflow.
+
+validate checks syntax and schema only. check also verifies that referenced SAS
+files exist and are readable, that step log/listing destinations stay inside the
+workflow directory, and that two steps do not target the same output file. It
+does not contact SAS Viya; context existence and permissions are verified when
+the workflow runs.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if file == "" && len(args) > 0 {
+				file = args[0]
+			}
+			if err := requireFlag("file", file); err != nil {
+				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+			}
+			doc, err := loadWorkflowDocument(file)
+			if err != nil {
+				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+			}
+			userConfig, err := loadWorkflowUserConfig(opts.cfg, opts.userConfigFile)
+			if err != nil {
+				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+			}
+			issues := checkWorkflowDocument(doc, userConfig)
+			result := workflowCheckResult{OK: len(issues) == 0, File: doc.Path, Name: doc.Config.Name, Issues: issues}
+			if err := writeWorkflowCheckOutput(ioStreams.stdout, opts.cfg.Output, result); err != nil {
+				return err
+			}
+			if !result.OK {
+				return exitError{code: 2}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&file, "file", "", "Path to a workflow file in JSON or YAML format")
+	return cmd
+}
+
+type workflowCheckIssue struct {
+	Severity string `json:"severity"`
+	Step     string `json:"step,omitempty"`
+	Message  string `json:"message"`
+}
+
+type workflowCheckResult struct {
+	OK     bool                 `json:"ok"`
+	File   string               `json:"file,omitempty"`
+	Name   string               `json:"name,omitempty"`
+	Issues []workflowCheckIssue `json:"issues,omitempty"`
+}
+
+func checkWorkflowDocument(doc workflowDocument, _ workflowUserConfig) []workflowCheckIssue {
+	var issues []workflowCheckIssue
+	outputs := map[string]string{}
+	var checkStep func(step workflowStep)
+	checkStep = func(step workflowStep) {
+		name := stepDisplayName(step, 0)
+		if strings.TrimSpace(step.File) == "" && strings.TrimSpace(step.Code) == "" {
+			issues = append(issues, workflowCheckIssue{Severity: "error", Step: name, Message: "step has neither file nor code"})
+		}
+		if strings.TrimSpace(step.File) != "" && strings.TrimSpace(step.Code) != "" {
+			issues = append(issues, workflowCheckIssue{Severity: "error", Step: name, Message: "step defines both file and code; choose one"})
+		}
+		if step.File != "" {
+			resolved, err := resolveWorkflowPath(doc.Dir, step.File)
+			if err != nil {
+				issues = append(issues, workflowCheckIssue{Severity: "error", Step: name, Message: err.Error()})
+			} else if info, statErr := os.Stat(resolved); statErr != nil {
+				issues = append(issues, workflowCheckIssue{Severity: "error", Step: name, Message: fmt.Sprintf("referenced SAS file %s is not readable: %v", step.File, statErr)})
+			} else if info.IsDir() {
+				issues = append(issues, workflowCheckIssue{Severity: "error", Step: name, Message: fmt.Sprintf("referenced SAS path %s is a directory", step.File)})
+			}
+		}
+		for label, path := range map[string]string{"log": step.Log, "listing": step.Listing} {
+			if path == "" {
+				continue
+			}
+			resolved, err := resolveWithinRoot(doc.Dir, path)
+			if err != nil {
+				issues = append(issues, workflowCheckIssue{Severity: "error", Step: name, Message: err.Error()})
+				continue
+			}
+			if other, exists := outputs[resolved]; exists {
+				issues = append(issues, workflowCheckIssue{Severity: "error", Step: name, Message: fmt.Sprintf("%s output %s conflicts with step %s", label, path, other)})
+				continue
+			}
+			outputs[resolved] = name
+		}
+	}
+	var walk func(nodes []workflowNode)
+	walk = func(nodes []workflowNode) {
+		for _, node := range nodes {
+			switch n := node.(type) {
+			case workflowStepNode:
+				checkStep(n.Step)
+			case workflowParallelNode:
+				for _, step := range n.Steps {
+					checkStep(step)
+				}
+			}
+		}
+	}
+	walk(doc.Nodes)
+	return issues
+}
+
+func writeWorkflowCheckOutput(w io.Writer, output string, result workflowCheckResult) error {
+	output, err := normalizeOutput(output)
+	if err != nil {
+		return err
+	}
+	if output == "json" {
+		return writeJSON(w, result)
+	}
+	if result.OK {
+		_, err := fmt.Fprintf(w, "workflow check passed: %s\n", result.File)
+		return err
+	}
+	for _, issue := range result.Issues {
+		if _, err := fmt.Fprintf(w, "%s: %s: %s\n", issue.Severity, issue.Step, issue.Message); err != nil {
+			return err
+		}
+	}
+	_, err = fmt.Fprintf(w, "workflow check failed with %d issue(s)\n", len(result.Issues))
+	return err
+}
+
 func newWorkflowValidateCommand(ioStreams cliIO, opts *workflowOptions) *cobra.Command {
 	var file string
 	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Validate a workflow file",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if file == "" && len(args) > 0 {
 				file = args[0]
@@ -244,10 +398,25 @@ func newWorkflowValidateCommand(ioStreams cliIO, opts *workflowOptions) *cobra.C
 	return cmd
 }
 
-func runWorkflow(ioStreams cliIO, opts workflowOptions, file string, overrides workflowFlagOverrides) (workflowRunResult, error) {
+func runWorkflow(parent context.Context, ioStreams cliIO, opts workflowOptions, file string, overrides workflowFlagOverrides) (workflowRunResult, error) {
 	doc, err := loadWorkflowDocument(file)
 	if err != nil {
 		return workflowRunResult{Error: err.Error()}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{Error: err.Error()})
+	}
+
+	qcPolicy, err := normalizeQCPolicy(opts.qcPolicy, opts.failOnWarning)
+	if err != nil {
+		return workflowRunResult{Error: err.Error()}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{Error: err.Error()})
+	}
+	opts.qcPolicy = qcPolicy
+
+	artifact, err := prepareArtifactDir(opts.artifactDir)
+	if err != nil {
+		return workflowRunResult{Error: err.Error(), ErrorCode: "artifact.preflight_failed", Phase: "artifacts"}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{Error: err.Error(), ErrorCode: "artifact.preflight_failed", Phase: "artifacts"})
+	}
+	if artifact != nil {
+		defer artifact.Close()
+		opts.artifactDir = artifact.Dir
 	}
 
 	userConfig, err := loadWorkflowUserConfig(opts.cfg, opts.userConfigFile)
@@ -255,6 +424,15 @@ func runWorkflow(ioStreams cliIO, opts workflowOptions, file string, overrides w
 		return workflowRunResult{Error: err.Error()}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{Error: err.Error()})
 	}
 	doc.User = userConfig
+
+	if issues := checkWorkflowDocument(doc, userConfig); len(issues) > 0 {
+		var messages []string
+		for _, issue := range issues {
+			messages = append(messages, issue.Step+": "+issue.Message)
+		}
+		failure := workflowRunResult{SchemaVersion: cliResultSchemaVersion, Error: "workflow preflight failed: " + strings.Join(messages, "; "), ErrorCode: "preflight.failed", Phase: "preflight"}
+		return failure, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, failure)
+	}
 
 	cfg := opts.cfg
 	if !overrides.includeOutput && doc.Config.Defaults.IncludeOutput != nil {
@@ -277,11 +455,22 @@ func runWorkflow(ioStreams cliIO, opts workflowOptions, file string, overrides w
 		maxParallel = doc.Config.MaxParallel
 	}
 
-	client, ctx, cancel, cfg, err := newConfiguredClient(cfg)
+	client, ctx, cancel, cfg, err := newConfiguredClientContext(parent, cfg)
 	if err != nil {
-		return workflowRunResult{Error: err.Error()}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{Error: err.Error()})
+		return workflowRunResult{Error: err.Error(), ErrorCode: "auth.failed", Phase: "auth"}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{Error: err.Error(), ErrorCode: "auth.failed", Phase: "auth"})
 	}
 	defer cancel()
+	result := workflowRunResult{
+		SchemaVersion: cliResultSchemaVersion,
+		OK:            true,
+		Name:          doc.Config.Name,
+		Path:          doc.Path,
+		RunID:         artifactRunID(artifact),
+		ContextSource: "workflow",
+	}
+	if artifact != nil {
+		result.ArtifactDir = artifact.Dir
+	}
 
 	contextID, contextName, err := resolveWorkflowContext(ctx, client, cfg, doc, overrides)
 	if err != nil {
@@ -295,8 +484,19 @@ func runWorkflow(ioStreams cliIO, opts workflowOptions, file string, overrides w
 
 	registry := newWorkflowSessionRegistry(client, cfg.KeepSession)
 	var sharedSession workflowSessionInfo
+	sessionContextUnverified := false
 	if opts.sessionID != "" {
 		sharedSession = registry.adopt(opts.sessionID, "workflow")
+		if session, actual, adoptErr := adoptComputeSession(ctx, client, opts.sessionID, resolvedContext{ID: contextID, Name: contextName}); adoptErr != nil {
+			return workflowRunResult{ContextID: contextID, ContextName: contextName, Error: adoptErr.Error(), ErrorCode: "context.session_mismatch", Phase: "context"}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{ContextID: contextID, ContextName: contextName, Error: adoptErr.Error(), ErrorCode: "context.session_mismatch", Phase: "context"})
+		} else {
+			_ = session
+			if actual.ID != "" {
+				contextID = actual.ID
+				contextName = actual.Name
+			}
+			sessionContextUnverified = actual.Source == "session-unverified"
+		}
 	} else if sessionMode != workflowSessionIsolated || workflowNeedsSharedSession(doc.Nodes) {
 		// auto and shared need an anchor session for serial steps. isolated only
 		// creates one when a step or group explicitly asks for a shared session.
@@ -306,13 +506,12 @@ func runWorkflow(ioStreams cliIO, opts workflowOptions, file string, overrides w
 		}
 	}
 
-	result := workflowRunResult{
-		OK:          true,
-		Name:        doc.Config.Name,
-		Path:        doc.Path,
-		ContextID:   contextID,
-		ContextName: contextName,
-		SessionID:   sharedSession.ID,
+	result.ContextID = contextID
+	result.ContextName = contextName
+	result.SessionID = sharedSession.ID
+	result.Warnings = append(result.Warnings, cfg.Warnings...)
+	if sessionContextUnverified {
+		result.Warnings = append(result.Warnings, "adopted session context is unverified: this deployment does not expose its context in the Compute session representation")
 	}
 
 	runner := workflowRunner{
@@ -327,10 +526,18 @@ func runWorkflow(ioStreams cliIO, opts workflowOptions, file string, overrides w
 		sessionMode: sessionMode,
 		maxParallel: maxParallel,
 		artifactDir: opts.artifactDir,
+		qcPolicy:    opts.qcPolicy,
 		registry:    registry,
 	}
 	steps, runErr := runner.run(ctx, doc.Nodes)
 	result.Steps = steps
+	if ctx.Err() != nil {
+		// A local interrupt or timeout does not prove remote jobs stopped.
+		// Keep every session this run created and report reclaimed IDs instead
+		// of deleting state that may still be in use.
+		registry.keepAll("local wait stopped; remote jobs may still be running")
+		result.Warnings = append(result.Warnings, "local wait stopped; workflow sessions were kept because remote jobs may still be running")
+	}
 
 	// Reclaim every session this run created before writing the result so the
 	// output and manifest show the final session state. Caller-provided
@@ -341,16 +548,44 @@ func runWorkflow(ioStreams cliIO, opts workflowOptions, file string, overrides w
 	if runErr != nil {
 		result.OK = false
 		result.Error = runErr.Error()
+		if result.ErrorCode == "" {
+			result.ErrorCode = "workflow.step_failed"
+			result.Phase = "execute"
+		}
+	}
+	result.Status = aggregateWorkflowStatus(result.Steps)
+	result.QC = aggregateWorkflowQC(result.Steps)
+	if len(doc.Config.Outputs) > 0 {
+		result.Deliverables = deliverableBundle{
+			Status:   deliverableUnsupported,
+			Expected: len(doc.Config.Outputs),
+			Reason:   "workflow output collection is not enabled on this deployment; collect ODS files with batch run --expect-file after target-version verification",
+		}
+		for _, name := range doc.Config.Outputs {
+			result.Deliverables.Files = append(result.Deliverables.Files, deliverableFile{Name: name, Required: true, Status: deliverableUnsupported, Source: "workflow-declaration", Error: result.Deliverables.Reason})
+		}
+		result.Warnings = append(result.Warnings, "workflow declared outputs but the Compute/workflow collection channel is not verified; no output files were claimed as collected")
+	} else {
+		result.Deliverables = newDeliverableBundle()
+	}
+	if result.Status == statusFailed && result.Error == "" {
+		result.OK = false
+		result.Error = "one or more workflow steps failed QC"
+		result.ErrorCode = "qc.failed"
+		result.Phase = "qc"
 	}
 	if opts.artifactDir != "" {
 		artifactDir, artifactErr := writeWorkflowArtifacts(opts.artifactDir, doc.Path, doc.Raw, result)
 		if artifactErr != nil {
+			result.ArtifactError = artifactErr.Error()
 			result.OK = false
 			if result.Error == "" {
 				result.Error = artifactErr.Error()
 			} else {
-				result.Error = result.Error + "; " + artifactErr.Error()
+				result.Error = result.Error + "; artifacts: " + artifactErr.Error()
 			}
+			result.ErrorCode = "artifact.failed"
+			result.Phase = "artifacts"
 		} else {
 			result.ArtifactDir = artifactDir
 		}
@@ -381,6 +616,22 @@ func (r *workflowSessionRegistry) adopt(id string, role string) workflowSessionI
 	r.sessions = append(r.sessions, info)
 	r.mu.Unlock()
 	return info
+}
+
+// keepAll marks every session created by this run as intentionally kept. It is
+// used when a local wait stops but remote work may still be running.
+func (r *workflowSessionRegistry) keepAll(reason string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.sessions {
+		if r.sessions[i].External || r.sessions[i].Deleted {
+			continue
+		}
+		r.sessions[i].Kept = true
+		if r.sessions[i].Error == "" {
+			r.sessions[i].Error = reason
+		}
+	}
 }
 
 func (r *workflowSessionRegistry) create(ctx context.Context, contextID string, name string, role string, environment *viya.ComputeEnvironment) (workflowSessionInfo, error) {
@@ -505,15 +756,23 @@ func workflowNeedsSharedSession(nodes []workflowNode) bool {
 type computeJobOptions struct {
 	IncludeOutput bool
 	PollInterval  time.Duration
+	QCPolicy      string
+	IncludeNotes  bool
 }
 
 type computeJobResult struct {
-	JobID            string   `json:"jobId,omitempty"`
-	State            string   `json:"state,omitempty"`
-	JobConditionCode int      `json:"jobConditionCode"`
-	Log              string   `json:"log,omitempty"`
-	Listing          string   `json:"listing,omitempty"`
-	Warnings         []string `json:"warnings,omitempty"`
+	JobID             string          `json:"jobId,omitempty"`
+	State             string          `json:"state,omitempty"`
+	Status            string          `json:"status,omitempty"`
+	JobConditionCode  int             `json:"jobConditionCode"`
+	JobConditionKnown bool            `json:"jobConditionKnown"`
+	SYSCC             *int            `json:"syscc,omitempty"`
+	Log               string          `json:"log,omitempty"`
+	Listing           string          `json:"listing,omitempty"`
+	Diagnostics       []sasDiagnostic `json:"diagnostics,omitempty"`
+	QC                qcSummary       `json:"qc"`
+	Evidence          evidenceBundle  `json:"evidence"`
+	Warnings          []string        `json:"warnings,omitempty"`
 }
 
 func runComputeJob(ctx context.Context, client *viya.Client, sessionID string, req viya.CreateComputeJobRequest, opts computeJobOptions) (computeJobResult, error) {
@@ -523,23 +782,55 @@ func runComputeJob(ctx context.Context, client *viya.Client, sessionID string, r
 	}
 	result := computeJobResult{JobID: job.ID}
 	state, err := waitComputeJob(ctx, client, sessionID, job.ID, opts.PollInterval)
+	result.State = state
 	if err != nil {
-		result.State = state
+		result.Status = classifyComputeStatus(state, nil, evidencePart{Status: evidenceMissing})
 		return result, err
 	}
-	result.State = state
-	if jobInfo, err := client.GetComputeJobInfo(ctx, sessionID, job.ID); err == nil {
+	if jobInfo, infoErr := client.GetComputeJobInfo(context.WithoutCancel(ctx), sessionID, job.ID); infoErr == nil {
+		result.JobConditionKnown = true
 		result.JobConditionCode = jobInfo.JobConditionCode
+		code := jobInfo.JobConditionCode
+		result.SYSCC = &code
+	} else {
+		result.Warnings = append(result.Warnings, "job condition code (SYSCC) is unknown: "+infoErr.Error())
 	}
 	if opts.IncludeOutput {
-		if result.Log, err = client.GetComputeJobLogText(ctx, sessionID, job.ID); err != nil {
-			result.Warnings = append(result.Warnings, fmt.Sprintf("get log: %v", err))
+		evidence, logText, listingText, warnings := collectComputeEvidence(context.WithoutCancel(ctx), client, sessionID, job.ID, true, true)
+		result.Evidence = evidence
+		result.Log = logText
+		result.Listing = listingText
+		result.Warnings = append(result.Warnings, warnings...)
+	} else {
+		result.Evidence = evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)}
+	}
+	result.Diagnostics = parseSASDiagnostics(result.Log, opts.IncludeNotes)
+	result.Status = classifyComputeStatus(result.State, result.Diagnostics, result.Evidence.Log)
+	applyComputeJobSYSCC(&result)
+	policy := opts.QCPolicy
+	if policy == "" {
+		policy = qcPolicyErrors
+	}
+	result.QC = evaluateQC(policy, result.Diagnostics, result.Evidence.Log)
+	if result.QC.Status == qcFailed || (result.Status != statusSucceeded && result.Status != statusWarning) {
+		if result.Status == statusWarning {
+			result.Warnings = append(result.Warnings, "SAS log contains warnings")
 		}
-		if result.Listing, err = client.GetComputeJobListingText(ctx, sessionID, job.ID); err != nil {
-			result.Warnings = append(result.Warnings, fmt.Sprintf("get listing: %v", err))
-		}
+		return result, fmt.Errorf("compute step %s finished with status %s (QC %s)", job.ID, result.Status, result.QC.Status)
 	}
 	return result, nil
+}
+
+func applyComputeJobSYSCC(result *computeJobResult) {
+	if !result.JobConditionKnown || result.SYSCC == nil {
+		return
+	}
+	switch {
+	case *result.SYSCC >= 2 && (result.Status == statusSucceeded || result.Status == statusWarning):
+		result.Status = statusFailed
+	case *result.SYSCC == 1 && result.Status == statusSucceeded:
+		result.Status = statusWarning
+	}
 }
 
 type workflowRunner struct {
@@ -554,6 +845,7 @@ type workflowRunner struct {
 	sessionMode string
 	maxParallel int
 	artifactDir string
+	qcPolicy    string
 	registry    *workflowSessionRegistry
 }
 
@@ -706,26 +998,35 @@ func (r workflowRunner) runStep(ctx context.Context, step workflowStep, sessionI
 	}
 
 	includeOutput := workflowIncludeOutput(r.cfg, r.doc.Config.Defaults.IncludeOutput)
-	if r.artifactDir != "" {
+	if r.artifactDir != "" || r.qcPolicy != qcPolicyOff || step.Log != "" || step.Listing != "" {
 		includeOutput = true
 	}
 	if step.Log != "" || step.Listing != "" {
 		includeOutput = true
 	}
-	result, err := runComputeJob(ctx, r.client, sessionID, jobReq, computeJobOptions{IncludeOutput: includeOutput, PollInterval: r.cfg.PollInterval})
+	qcPolicy, err := normalizeQCPolicy(r.qcPolicy, false)
+	if err != nil {
+		return workflowNodeResult{Kind: "step", Name: stepDisplayName(step, 0), File: step.File, Path: resolvedFile, Error: err.Error()}, err
+	}
+	result, err := runComputeJob(ctx, r.client, sessionID, jobReq, computeJobOptions{IncludeOutput: includeOutput, PollInterval: r.cfg.PollInterval, QCPolicy: qcPolicy})
 	stepResult := workflowNodeResult{
-		Kind:             "step",
-		Name:             stepDisplayName(step, 0),
-		File:             step.File,
-		Path:             resolvedFile,
-		SessionID:        sessionID,
-		JobID:            result.JobID,
-		State:            result.State,
-		JobConditionCode: result.JobConditionCode,
-		Warnings:         append([]string(nil), result.Warnings...),
-		Program:          jobCode,
-		LogText:          result.Log,
-		ListingText:      result.Listing,
+		Kind:              "step",
+		Name:              stepDisplayName(step, 0),
+		File:              step.File,
+		Path:              resolvedFile,
+		SessionID:         sessionID,
+		JobID:             result.JobID,
+		State:             result.State,
+		Status:            result.Status,
+		JobConditionCode:  result.JobConditionCode,
+		JobConditionKnown: result.JobConditionKnown,
+		QC:                result.QC,
+		Evidence:          result.Evidence,
+		Diagnostics:       result.Diagnostics,
+		Warnings:          append([]string(nil), result.Warnings...),
+		Program:           jobCode,
+		LogText:           result.Log,
+		ListingText:       result.Listing,
 	}
 	if err != nil {
 		stepResult.Error = err.Error()
@@ -738,7 +1039,7 @@ func (r workflowRunner) runStep(ctx context.Context, step workflowStep, sessionI
 	}
 
 	if step.Log != "" && result.Log != "" {
-		logPath, writeErr := writeWorkflowArtifact(r.doc.Dir, step.Log, result.Log)
+		logPath, writeErr := writeWorkflowArtifactWithin(r.doc.Dir, step.Log, result.Log)
 		if writeErr != nil {
 			stepResult.Warnings = append(stepResult.Warnings, fmt.Sprintf("write log: %v", writeErr))
 		} else {
@@ -746,7 +1047,7 @@ func (r workflowRunner) runStep(ctx context.Context, step workflowStep, sessionI
 		}
 	}
 	if step.Listing != "" && result.Listing != "" {
-		listingPath, writeErr := writeWorkflowArtifact(r.doc.Dir, step.Listing, result.Listing)
+		listingPath, writeErr := writeWorkflowArtifactWithin(r.doc.Dir, step.Listing, result.Listing)
 		if writeErr != nil {
 			stepResult.Warnings = append(stepResult.Warnings, fmt.Sprintf("write listing: %v", writeErr))
 		} else {
@@ -852,39 +1153,32 @@ func stepDisplayName(step workflowStep, index int) string {
 }
 
 func resolveWorkflowContext(ctx context.Context, client *viya.Client, cfg cliConfig, doc workflowDocument, overrides workflowFlagOverrides) (string, string, error) {
-	contextID, contextIDSource := firstWorkflowContextValue(workflowContextCandidate{value: doc.Config.Defaults.ContextID, source: "workflow"}, workflowContextCandidate{value: doc.User.ContextID, source: "user"})
+	id, idSource := firstWorkflowContextValue(
+		workflowContextCandidate{value: doc.Config.Defaults.ContextID, source: "workflow"},
+		workflowContextCandidate{value: doc.User.ContextID, source: "user"},
+		workflowContextCandidate{value: cfg.ContextID, source: cfg.ContextIDSource},
+	)
+	name, nameSource := firstWorkflowContextValue(
+		workflowContextCandidate{value: doc.Config.Defaults.ContextName, source: "workflow"},
+		workflowContextCandidate{value: doc.User.ContextName, source: "user"},
+		workflowContextCandidate{value: cfg.ContextName, source: cfg.ContextNameSource},
+	)
+	selection := contextSelection{ID: id, Name: name, IDSource: idSource, NameSource: nameSource}
 	if overrides.contextID && cfg.ContextID != "" {
-		contextID = cfg.ContextID
-		contextIDSource = "cli"
+		selection.ID = cfg.ContextID
+		selection.IDSource = "cli"
+		selection.IDExplicit = true
 	}
-	contextName, contextNameSource := firstWorkflowContextValue(workflowContextCandidate{value: doc.Config.Defaults.ContextName, source: "workflow"}, workflowContextCandidate{value: doc.User.ContextName, source: "user"})
 	if overrides.contextName && cfg.ContextName != "" {
-		contextName = cfg.ContextName
-		contextNameSource = "cli"
+		selection.Name = cfg.ContextName
+		selection.NameSource = "cli"
+		selection.NameExplicit = true
 	}
-	if contextID != "" {
-		if contextName != "" && contextIDSource == contextNameSource {
-			return contextID, contextName, nil
-		}
-		info, err := client.GetComputeContextInfo(ctx, contextID)
-		if err == nil {
-			return contextID, info.Name, nil
-		}
-		return contextID, "", nil
+	resolved, err := resolveComputeContext(ctx, client, selection)
+	if err != nil {
+		return resolved.ID, resolved.Name, err
 	}
-	if contextName != "" {
-		contexts, err := client.GetComputeContexts(ctx)
-		if err != nil {
-			return "", "", err
-		}
-		for _, item := range contexts.Items {
-			if item.Name == contextName || item.ID == contextName {
-				return item.ID, item.Name, nil
-			}
-		}
-		return "", "", fmt.Errorf("compute context %q was not found", contextName)
-	}
-	return resolveComputeContext(ctx, client, cfg)
+	return resolved.ID, resolved.Name, nil
 }
 
 type workflowContextCandidate struct {
@@ -1128,7 +1422,30 @@ func parseWorkflowProjectConfig(root *yaml.Node) (workflowProjectConfig, error) 
 		}
 		config.MaxParallel = maxParallel
 	}
+	outputs, err := workflowStringList(root, "workflow", "outputs")
+	if err != nil {
+		return workflowProjectConfig{}, err
+	}
+	config.Outputs = outputs
 	return config, nil
+}
+
+func workflowStringList(root *yaml.Node, context string, key string) ([]string, error) {
+	node := workflowMappingValue(root, key)
+	if node == nil {
+		return nil, nil
+	}
+	if node.Kind != yaml.SequenceNode {
+		return nil, fmt.Errorf("%s %s must be an array of strings", context, key)
+	}
+	values := make([]string, 0, len(node.Content))
+	for _, item := range node.Content {
+		if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+			return nil, fmt.Errorf("%s %s entries must be strings", context, key)
+		}
+		values = append(values, strings.TrimSpace(item.Value))
+	}
+	return values, nil
 }
 
 func parseWorkflowNodes(node *yaml.Node) ([]workflowNode, error) {
@@ -1326,6 +1643,7 @@ func workflowAllowedProjectConfigKeys() map[string]struct{} {
 		"include_output":     {},
 		"keepSession":        {},
 		"keep_session":       {},
+		"outputs":            {},
 		"defaults":           {},
 		"steps":              {},
 	}
@@ -1595,6 +1913,20 @@ func resolveWorkflowPath(baseDir, path string) (string, error) {
 	return filepath.Clean(filepath.Join(baseDir, path)), nil
 }
 
+func writeWorkflowArtifactWithin(root, path string, content string) (string, error) {
+	resolved, err := resolveWithinRoot(root, path)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(resolved), 0o700); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(resolved, []byte(content), 0o600); err != nil {
+		return "", err
+	}
+	return resolved, nil
+}
+
 func writeWorkflowArtifact(baseDir, path string, content string) (string, error) {
 	resolved, err := resolveWorkflowPath(baseDir, path)
 	if err != nil {
@@ -1609,12 +1941,66 @@ func writeWorkflowArtifact(baseDir, path string, content string) (string, error)
 	return resolved, nil
 }
 
+func artifactRunID(artifact *artifactSession) string {
+	if artifact == nil {
+		return ""
+	}
+	return artifact.RunID
+}
+
+func aggregateWorkflowStatus(nodes []workflowNodeResult) string {
+	status := statusSucceeded
+	for _, node := range nodes {
+		if node.Kind == "parallel" {
+			if childStatus := aggregateWorkflowStatus(node.Children); childStatus == statusFailed {
+				return statusFailed
+			} else if childStatus == statusUnknown && status == statusSucceeded {
+				status = statusUnknown
+			}
+			continue
+		}
+		switch node.Status {
+		case statusFailed, statusCanceled, statusTimedOut:
+			return statusFailed
+		case statusUnknown:
+			status = statusUnknown
+		case statusWarning:
+			if status == statusSucceeded {
+				status = statusWarning
+			}
+		}
+	}
+	return status
+}
+
+func aggregateWorkflowQC(nodes []workflowNodeResult) qcSummary {
+	summary := qcSummary{Policy: qcPolicyErrors, Status: qcPassed}
+	for _, node := range nodes {
+		children := node.Children
+		if node.Kind != "parallel" {
+			children = []workflowNodeResult{node}
+		}
+		for _, child := range children {
+			summary.Errors += child.QC.Errors
+			summary.Warnings += child.QC.Warnings
+			summary.Messages = append(summary.Messages, child.QC.Messages...)
+			if child.QC.Status == qcFailed {
+				summary.Status = qcFailed
+			}
+		}
+	}
+	return summary
+}
+
 func writeWorkflowFailure(w io.Writer, output string, result workflowRunResult) error {
 	result.OK = false
+	if result.SchemaVersion == 0 {
+		result.SchemaVersion = cliResultSchemaVersion
+	}
 	if err := writeWorkflowOutput(w, output, result); err != nil {
 		return err
 	}
-	return exitError{code: 1}
+	return exitError{code: exitCodeFor(result.Phase)}
 }
 
 func writeWorkflowOutput(w io.Writer, output string, result workflowRunResult) error {

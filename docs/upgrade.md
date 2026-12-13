@@ -209,6 +209,35 @@ no change.
   toolchains.
 - The process-wide default client is deprecated.
 
+## viya-cli example behavior changes
+
+The CLI is an example module, but its scripts may be in use. These changes are
+intentional and require migration:
+
+- `run` text output is a bounded summary. Use `--print-log` for the previous
+  full log/listing stream.
+- Default `run`/`workflow` QC is `errors`: a completed Compute job with a SAS
+  `ERROR` now exits non-zero. Use `--qc off` to restore diagnostic-only output,
+  or `--qc warnings`/`--fail-on-warning` for a stricter gate.
+- `jobs cancel` updates state with `PUT /jobExecution/jobs/{jobId}/state?value=canceled`;
+  it no longer sends `DELETE`.
+- `session cleanup` previews by default. Pass `--apply` to delete; active and
+  unverified-owner sessions are skipped.
+- With multiple visible Compute contexts and no selector, `run`/`workflow` fail
+  and list candidates instead of taking the first one. Pass `--context-name` or
+  `--context-id`.
+- `--artifact-dir` must be new or empty and takes an exclusive lock. Reruns need
+  a new directory.
+- A missing or partial Compute log is recorded as missing/partial, not as an
+  empty complete log, and strict QC fails it.
+- Batch `--expect-file` collection is separate from execution success; a
+  completed job with missing files fails the command and keeps the file set.
+- `jobs execute --request-id` is the deployed Studio flow path; `jobs submit`
+  remains the ad-hoc inline code path.
+
+See `examples/viya-cli/README.md` for the target-environment verification
+matrix. Local mocks do not prove compatibility with a real Viya deployment.
+
 ## v0.10 → v1.0
 
 v1.0 contains no breaking changes from v0.10. It freezes exported names,

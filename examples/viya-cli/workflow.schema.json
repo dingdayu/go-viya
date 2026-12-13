@@ -45,6 +45,11 @@
       "type": "boolean",
       "description": "Keep every Compute session created by the workflow."
     },
+    "outputs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Expected remote SAS output file names. Declared here for traceability; Compute/workflow collection is currently reported as unsupported and must be verified on the target deployment. Prefer batch --expect-file when files are produced by a Batch job."
+    },
     "defaults": {
       "type": "object",
       "additionalProperties": false,
@@ -112,11 +117,11 @@
         },
         "log": {
           "type": "string",
-          "description": "Optional path for saving this job's Compute log text."
+          "description": "Optional path for saving this job's Compute log text. workflow check and run require the resolved path to stay inside the workflow directory."
         },
         "listing": {
           "type": "string",
-          "description": "Optional path for saving this job's listing text."
+          "description": "Optional path for saving this job's listing text. workflow check and run require the resolved path to stay inside the workflow directory."
         },
         "sessionMode": {
           "$ref": "#/$defs/sessionMode",

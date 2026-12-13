@@ -1,0 +1,41 @@
+name: viya-cli release artifacts
+
+# Build and verify versioned CLI artifacts. This workflow uploads workflow
+# artifacts only; it does not publish a GitHub Release or a package registry.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "viya-cli-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            examples/viya-cli/go.sum
+      - name: Test root SDK
+        run: go test -race -cover ./...
+      - name: Test CLI
+        run: cd examples/viya-cli && go test -race -cover ./...
+      - name: Build and smoke-test release asset
+        run: |
+          cd examples/viya-cli
+          VERSION="${GITHUB_REF_NAME:-dev}" ./scripts/package-cli.sh
+          ./dist/viya-cli_*/viya-cli --version
+      - name: Upload CLI assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: viya-cli-${{ github.ref_name }}
+          path: |
+            examples/viya-cli/dist/*.tar.gz
+            examples/viya-cli/dist/*.sha256
+          if-no-files-found: error

@@ -127,24 +127,28 @@ func TestRunCommandReturnsDiagnosticsAndArtifacts(t *testing.T) {
 	defer server.Close()
 
 	artifactDir := t.TempDir()
-	stdout, stderr, err := executeCLI("run",
+	stdout, _, err := executeCLI("run",
 		"--base-url", server.URL,
 		"--access-token", "test-token",
 		"--artifact-dir", artifactDir,
 		"--include-notes",
+		"--qc", "off",
 		"-o", "json",
 		"--code", "data _null_; run;",
 	)
-	if err != nil {
-		t.Fatalf("executeCLI() error = %v, stdout = %s, stderr = %s", err, stdout, stderr)
+	if err == nil {
+		t.Fatalf("executeCLI() error = nil, want QC failure for a completed job with a SAS ERROR")
 	}
 
 	var body runResult
 	if err := json.Unmarshal([]byte(stdout), &body); err != nil {
 		t.Fatalf("decode stdout: %v", err)
 	}
-	if !body.OK || body.State != "completed" {
-		t.Fatalf("result = %#v, want completed", body)
+	if body.OK || body.Status != statusFailed || body.State != "completed" {
+		t.Fatalf("result = %#v, want completed execution classified failed by QC", body)
+	}
+	if body.ErrorCode != "qc.sas_error" || body.Phase != "qc" {
+		t.Fatalf("errorCode=%q phase=%q, want qc.sas_error/qc", body.ErrorCode, body.Phase)
 	}
 	if len(body.Diagnostics) != 3 {
 		t.Fatalf("diagnostics = %#v, want error/warning/note", body.Diagnostics)
@@ -161,6 +165,8 @@ func TestRunFailOnWarningGate(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1":
+			_, _ = w.Write([]byte(`{"id":"session-1","state":"idle"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/compute/sessions/session-1/jobs":
 			_, _ = w.Write([]byte(`{"id":"job-1"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1":

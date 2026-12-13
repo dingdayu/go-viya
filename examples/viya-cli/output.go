@@ -60,6 +60,12 @@ func writeCommandOutput(w io.Writer, output string, data any) error {
 		if result, ok := data.(casResult); ok {
 			return writeJSON(w, result)
 		}
+		if result, ok := data.(jobLogResult); ok {
+			return writeJSON(w, result)
+		}
+		if result, ok := data.(jobSubmitResult); ok {
+			return writeJSON(w, result)
+		}
 		return writeJSON(w, commandResult{OK: true, Data: data})
 	}
 	if result, ok := data.(commandResult); ok && !result.OK {
@@ -97,21 +103,6 @@ func writeRunText(w io.Writer, result runResult) error {
 				return err
 			}
 		}
-		if result.State != "" {
-			if _, err := fmt.Fprintf(w, "state: %s\n", result.State); err != nil {
-				return err
-			}
-		}
-		if result.Log != "" {
-			if _, err := fmt.Fprintf(w, "\n%s", result.Log); err != nil {
-				return err
-			}
-			if !strings.HasSuffix(result.Log, "\n") {
-				if _, err := fmt.Fprintln(w); err != nil {
-					return err
-				}
-			}
-		}
 	} else if result.Listing != "" {
 		if _, err := fmt.Fprint(w, result.Listing); err != nil {
 			return err
@@ -130,13 +121,77 @@ func writeRunText(w io.Writer, result runResult) error {
 				return err
 			}
 		}
-	} else {
-		if _, err := fmt.Fprintf(w, "state: %s\njob: %s\nsession: %s\n", result.State, result.JobID, result.SessionID); err != nil {
+	}
+
+	// The bounded summary is what agents and CI logs should read. Full SAS
+	// output is printed above only when the caller requested --print-log or the
+	// command intentionally streams a listing.
+	if result.Status != "" {
+		if _, err := fmt.Fprintf(w, "status: %s", result.Status); err != nil {
+			return err
+		}
+		if result.State != "" && result.State != result.Status {
+			if _, err := fmt.Fprintf(w, " (state: %s)", result.State); err != nil {
+				return err
+			}
+		}
+		if _, err := fmt.Fprintln(w); err != nil {
+			return err
+		}
+	}
+	if result.QC.Status != "" {
+		if _, err := fmt.Fprintf(w, "qc: %s (policy: %s, errors: %d, warnings: %d)\n", result.QC.Status, result.QC.Policy, result.QC.Errors, result.QC.Warnings); err != nil {
+			return err
+		}
+	}
+	printedDiagnostics := 0
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Severity == "note" {
+			continue
+		}
+		if printedDiagnostics >= 20 {
+			if _, err := fmt.Fprintf(w, "diagnostics: ... more diagnostics omitted; use -o json\n"); err != nil {
+				return err
+			}
+			break
+		}
+		printedDiagnostics++
+		if _, err := fmt.Fprintf(w, "%s:%d: %s\n", diagnostic.Severity, diagnostic.Line, diagnostic.Message); err != nil {
+			return err
+		}
+	}
+	if result.ContextID != "" || result.ContextName != "" {
+		if _, err := fmt.Fprintf(w, "context: %s (%s)\n", result.ContextName, result.ContextID); err != nil {
+			return err
+		}
+	}
+	if result.SessionID != "" {
+		if _, err := fmt.Fprintf(w, "session: %s\n", result.SessionID); err != nil {
+			return err
+		}
+	}
+	if result.JobID != "" {
+		if _, err := fmt.Fprintf(w, "job: %s\n", result.JobID); err != nil {
+			return err
+		}
+	}
+	if result.RunID != "" {
+		if _, err := fmt.Fprintf(w, "run: %s\n", result.RunID); err != nil {
 			return err
 		}
 	}
 	if result.ArtifactDir != "" {
 		if _, err := fmt.Fprintf(w, "artifacts: %s\n", result.ArtifactDir); err != nil {
+			return err
+		}
+	}
+	if result.ArtifactError != "" {
+		if _, err := fmt.Fprintf(w, "artifact error: %s\n", result.ArtifactError); err != nil {
+			return err
+		}
+	}
+	for _, warning := range result.Warnings {
+		if _, err := fmt.Fprintf(w, "warning: %s\n", warning); err != nil {
 			return err
 		}
 	}
@@ -169,6 +224,11 @@ func writeSessionCleanupText(w io.Writer, result sessionCleanupResult) error {
 			return err
 		}
 	}
+	for _, row := range result.Skipped {
+		if _, err := fmt.Fprintf(w, "skipped: session %s: %s\n", row.ID, row.Error); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -190,6 +250,26 @@ func writeBatchRunText(w io.Writer, result batchRunResult) error {
 	}
 	if result.State != "" {
 		if _, err := fmt.Fprintf(w, "state: %s\n", result.State); err != nil {
+			return err
+		}
+	}
+	if result.Status != "" {
+		if _, err := fmt.Fprintf(w, "status: %s\n", result.Status); err != nil {
+			return err
+		}
+	}
+	if result.QC.Status != "" {
+		if _, err := fmt.Fprintf(w, "qc: %s\n", result.QC.Status); err != nil {
+			return err
+		}
+	}
+	if result.Deliverables.Status != "" && result.Deliverables.Status != deliverableNotRequested {
+		if _, err := fmt.Fprintf(w, "deliverables: %s (%d/%d collected)\n", result.Deliverables.Status, result.Deliverables.Collected, result.Deliverables.Expected); err != nil {
+			return err
+		}
+	}
+	if result.ArtifactDir != "" {
+		if _, err := fmt.Fprintf(w, "artifacts: %s\n", result.ArtifactDir); err != nil {
 			return err
 		}
 	}

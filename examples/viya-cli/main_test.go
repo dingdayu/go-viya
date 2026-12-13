@@ -433,8 +433,8 @@ func TestJobsListStatusCancelAndLogCommands(t *testing.T) {
 			_, _ = w.Write([]byte(`{"count":1,"items":[{"id":"job-1","name":"job one","state":"completed"}]}`))
 		case r.Method == http.MethodGet && r.RequestURI == "/jobExecution/jobs/job%201":
 			_, _ = w.Write([]byte(`{"id":"job 1","name":"job one","state":"completed","results":{"main.log.txt":"/files/files/log-1"}}`))
-		case r.Method == http.MethodDelete && r.RequestURI == "/jobExecution/jobs/job%201":
-			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPut && r.RequestURI == "/jobExecution/jobs/job%201/state?value=canceled":
+			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodGet && r.RequestURI == "/files/files/log-1/content":
 			_, _ = w.Write([]byte("job log"))
 		default:
@@ -454,8 +454,8 @@ func TestJobsListStatusCancelAndLogCommands(t *testing.T) {
 	}
 
 	stdout, _, err = executeCLI("jobs", "--base-url", server.URL, "--access-token", "test-token", "cancel", "--id", "job 1")
-	if err != nil || !strings.Contains(stdout, "cancelled") {
-		t.Fatalf("cancel stdout=%s err=%v, want cancelled", stdout, err)
+	if err != nil || !strings.Contains(stdout, "canceled") {
+		t.Fatalf("cancel stdout=%s err=%v, want canceled", stdout, err)
 	}
 
 	stdout, _, err = executeCLI("jobs", "--base-url", server.URL, "--access-token", "test-token", "log", "--id", "job 1")
@@ -1011,6 +1011,12 @@ preCode: '%put user context;'
 			_, _ = w.Write([]byte("completed"))
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-user/jobs/job-user":
 			_, _ = w.Write([]byte(`{"id":"job-user","sessionId":"session-user","state":"completed","jobConditionCode":0}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-user/jobs/job-user/log":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("NOTE: completed\n"))
+		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-user/jobs/job-user/listing":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte(""))
 		case r.Method == http.MethodDelete && r.URL.Path == "/compute/sessions/session-user":
 			w.WriteHeader(http.StatusAccepted)
 		default:
@@ -1111,6 +1117,12 @@ steps:
 			_, _ = w.Write([]byte("failed"))
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1":
 			_, _ = w.Write([]byte(`{"id":"job-1","sessionId":"session-1","state":"failed","jobConditionCode":5}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1/log":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("ERROR: failed\n"))
+		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions/session-1/jobs/job-1/listing":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte(""))
 		case r.Method == http.MethodDelete && r.URL.Path == "/compute/sessions/session-1":
 			w.WriteHeader(http.StatusAccepted)
 		default:
@@ -1123,7 +1135,7 @@ steps:
 	if err == nil {
 		t.Fatalf("executeCLI() error = nil, stdout = %s", stdout)
 	}
-	if !strings.Contains(stdout, `"ok": false`) || !strings.Contains(stdout, `compute job finished with state \"failed\"`) {
+	if !strings.Contains(stdout, `"ok": false`) || !strings.Contains(stdout, `finished with status failed`) {
 		t.Fatalf("stdout = %s, want failed state error", stdout)
 	}
 }

@@ -55,6 +55,7 @@ type Request struct {
 	Query       map[string]string
 	Multipart   *Multipart
 	RawBody     bool
+	NoRedirect  bool
 }
 
 // Multipart describes a multipart request.
@@ -149,7 +150,12 @@ func New(cfg Config) *Client {
 
 // Do executes a request.
 func (c *Client) Do(ctx context.Context, in Request) (*Response, error) {
-	req := c.rc.R().SetContext(ctx)
+	rc := c.rc
+	if in.NoRedirect {
+		rc = c.rc.Clone(ctx)
+		rc.SetRedirectPolicy(resty.RedirectNoPolicy())
+	}
+	req := rc.R().SetContext(ctx)
 	if in.Accept != "" {
 		req.SetHeader("Accept", in.Accept)
 	}
