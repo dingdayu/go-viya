@@ -84,6 +84,16 @@ func collectComputeOutput(ctx context.Context, client *viya.Client, sessionID, j
 			part.Error = fmt.Sprintf("page starts at %d, expected %d", page.Start, start)
 			return text, part, diagnostics, nil
 		}
+		if page.Count > 0 {
+			if count < 0 {
+				count = page.Count
+			} else if page.Count != count {
+				text := strings.Join(lines, "\n")
+				part := evidenceTextPart(text, evidencePartial, "typed")
+				part.Error = fmt.Sprintf("page count changed from %d to %d at offset %d; the collection cannot be proven complete", count, page.Count, start)
+				return text, part, diagnostics, nil
+			}
+		}
 		if len(page.Items) == 0 {
 			if count > 0 && len(lines) < count {
 				text := strings.Join(lines, "\n")
@@ -105,11 +115,14 @@ func collectComputeOutput(ctx context.Context, client *viya.Client, sessionID, j
 			lines = append(lines, item.Line)
 			diagnostics = append(diagnostics, typedLineDiagnostics(item, len(lines))...)
 		}
-		if page.Count > 0 {
-			count = page.Count
-		}
 		collected := len(lines)
-		if count > 0 && collected >= count {
+		if count > 0 && collected > count {
+			text := strings.Join(lines, "\n")
+			part := evidenceTextPart(text, evidencePartial, "typed")
+			part.Error = fmt.Sprintf("collected %d lines but the reported count is %d; the collection is inconsistent", collected, count)
+			return text, part, diagnostics, nil
+		}
+		if count > 0 && collected == count {
 			break
 		}
 		pageSize := page.Limit
@@ -132,7 +145,7 @@ func collectComputeOutput(ctx context.Context, client *viya.Client, sessionID, j
 
 	text := strings.Join(lines, "\n")
 	status := evidenceComplete
-	if count > 0 && len(lines) < count {
+	if count > 0 && len(lines) != count {
 		status = evidencePartial
 	}
 	if len(lines) == 0 && count <= 0 {

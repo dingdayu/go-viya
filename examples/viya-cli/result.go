@@ -171,20 +171,54 @@ func mergeDiagnostics(primary, secondary []sasDiagnostic, includeNotes bool) []s
 	return combined
 }
 
-// applySYSCCQC makes strict QC fail when SYSCC was not reported. Execution
-// state and a clean log cannot prove SYSCC=0 when the member is absent.
-func applySYSCCQC(result *runResult, policy string) {
-	if policy != qcPolicyStrict || result.JobConditionKnown {
-		return
-	}
-	if result.QC.Status == qcFailed {
-		if !strings.Contains(strings.Join(result.QC.Messages, " "), "SYSCC") {
-			result.QC.Messages = append(result.QC.Messages, "strict QC requires a reported jobConditionCode; SYSCC is unknown")
+// computeGateResult is the shared execution/QC decision for Compute jobs. Both
+// run and workflow use it so remote warnings, SYSCC, log warnings, and evidence
+// quality have one meaning.
+type computeGateResult struct {
+	Status         string
+	QC             qcSummary
+	RemoteWarnings []string
+}
+
+// evaluateComputeGate applies SYSCC and remote-warning semantics on top of the
+// selected QC policy. Under "errors" a remote warning is reported but does not
+// fail QC; under "warnings" or "strict" it does. Strict additionally requires
+// a reported jobConditionCode and complete log evidence.
+func evaluateComputeGate(state string, diagnostics []sasDiagnostic, logEvidence evidencePart, sysccKnown bool, syscc int, policy string) computeGateResult {
+	gate := computeGateResult{Status: classifyComputeStatus(state, diagnostics, logEvidence)}
+	if sysccKnown {
+		switch {
+		case syscc >= 2 && (gate.Status == statusSucceeded || gate.Status == statusWarning):
+			gate.Status = statusFailed
+		case syscc == 1 && gate.Status == statusSucceeded:
+			gate.Status = statusWarning
 		}
-		return
+		if syscc == 1 {
+			gate.RemoteWarnings = append(gate.RemoteWarnings, "SYSCC is 1 (warning)")
+		}
 	}
-	result.QC.Status = qcFailed
-	result.QC.Messages = append(result.QC.Messages, "strict QC requires a reported jobConditionCode; SYSCC is unknown, not zero")
+	if strings.EqualFold(strings.TrimSpace(state), "warning") {
+		gate.RemoteWarnings = append(gate.RemoteWarnings, "Compute job state is warning")
+	}
+
+	gate.QC = evaluateQC(policy, diagnostics, logEvidence)
+	if len(gate.RemoteWarnings) > 0 {
+		gate.QC.Warnings += len(gate.RemoteWarnings)
+		for _, message := range gate.RemoteWarnings {
+			gate.QC.Messages = append(gate.QC.Messages, "remote warning: "+message)
+		}
+		if policy == qcPolicyWarnings || policy == qcPolicyStrict {
+			gate.QC.Status = qcFailed
+			gate.QC.Messages = append(gate.QC.Messages, "remote warnings are not permitted by the selected QC policy")
+		}
+	}
+	if policy == qcPolicyStrict && !sysccKnown {
+		if gate.QC.Status != qcFailed {
+			gate.QC.Status = qcFailed
+		}
+		gate.QC.Messages = append(gate.QC.Messages, "strict QC requires a reported jobConditionCode; SYSCC is unknown, not zero")
+	}
+	return gate
 }
 
 // evaluateQC applies one policy consistently across run, workflow, jobs, and

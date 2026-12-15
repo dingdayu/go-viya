@@ -134,6 +134,40 @@ func TestRunTypedWarningWithoutPrefixIsCollected(t *testing.T) {
 	}
 }
 
+func TestCollectComputeOutputRejectsChangingPageCount(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if got := r.URL.Query().Get("start"); got == "" || got == "0" {
+			_, _ = w.Write([]byte(`{"count":3,"start":0,"limit":2,"items":[{"type":"line","line":"one"},{"type":"line","line":"two"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"count":2,"start":2,"limit":2,"items":[{"type":"line","line":"three"}]}`))
+	}))
+	defer server.Close()
+
+	_, part, _, _ := collectComputeOutput(t.Context(), newEvidenceClient(t, server), "s", "j", "log")
+	if part.Status != evidencePartial || !strings.Contains(part.Error, "count changed from 3 to 2") {
+		t.Fatalf("part = %#v, want changing-count partial", part)
+	}
+}
+
+func TestEvaluateComputeGateRemoteWarningPolicy(t *testing.T) {
+	log := evidencePart{Status: evidenceComplete}
+	diagnostics := []sasDiagnostic{}
+	errorsGate := evaluateComputeGate("completed", diagnostics, log, true, 1, qcPolicyErrors)
+	if errorsGate.Status != statusWarning || errorsGate.QC.Status != qcPassed || errorsGate.QC.Warnings != 1 {
+		t.Fatalf("errors gate = %#v, want warning status and passing QC under errors", errorsGate)
+	}
+	warningsGate := evaluateComputeGate("completed", diagnostics, log, true, 1, qcPolicyWarnings)
+	if warningsGate.QC.Status != qcFailed {
+		t.Fatalf("warnings gate = %#v, want SYSCC warning to fail warnings policy", warningsGate)
+	}
+	strictUnknown := evaluateComputeGate("completed", diagnostics, log, false, 0, qcPolicyStrict)
+	if strictUnknown.QC.Status != qcFailed {
+		t.Fatalf("strict unknown gate = %#v, want failure", strictUnknown)
+	}
+}
+
 func TestCollectComputeOutputMarksDuplicatePagePartial(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

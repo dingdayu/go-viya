@@ -232,10 +232,9 @@ func runSAS(ctx context.Context, ioStreams cliIO, opts *runOptions) error {
 	}
 
 	result.Diagnostics = mergeDiagnostics(collectedDiagnostics, parseSASDiagnostics(result.Log, opts.includeNotes), opts.includeNotes)
-	result.Status = classifyComputeStatus(result.State, result.Diagnostics, result.Evidence.Log)
-	applySYSCC(&result)
-	result.QC = evaluateQC(qcPolicy, result.Diagnostics, result.Evidence.Log)
-	applySYSCCQC(&result, qcPolicy)
+	gate := evaluateComputeGate(result.State, result.Diagnostics, result.Evidence.Log, result.JobConditionKnown, result.JobConditionCode, qcPolicy)
+	result.Status = gate.Status
+	result.QC = gate.QC
 	result.OK = statusOK(result.Status, result.QC)
 	if result.Status == statusFailed {
 		if result.QC.Errors > 0 {
@@ -256,23 +255,11 @@ func runSAS(ctx context.Context, ioStreams cliIO, opts *runOptions) error {
 		result.Phase = "qc"
 		result.Error = strings.Join(result.QC.Messages, "; ")
 	} else if result.Status == statusWarning {
-		result.Warnings = append(result.Warnings, "SAS log contains warnings; QC policy "+qcPolicy+" allows the run to pass")
+		result.Warnings = append(result.Warnings, "SAS log or remote job reports warnings; QC policy "+qcPolicy+" allows the run to pass")
 	}
 
 	cleanupCreatedSession(client, result.SessionID, sessionReused, cfg.KeepSession, result.State, &result)
 	return finishRun(ioStreams, cfg, opts, sasCode, &result, artifact)
-}
-
-func applySYSCC(result *runResult) {
-	if !result.JobConditionKnown || result.SYSCC == nil {
-		return
-	}
-	switch {
-	case *result.SYSCC >= 2 && (result.Status == statusSucceeded || result.Status == statusWarning):
-		result.Status = statusFailed
-	case *result.SYSCC == 1 && result.Status == statusSucceeded:
-		result.Status = statusWarning
-	}
 }
 
 func withResume(result runResult, resume resumeInfo) runResult {

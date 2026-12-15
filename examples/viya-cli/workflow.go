@@ -878,45 +878,20 @@ func runComputeJob(ctx context.Context, client *viya.Client, sessionID string, r
 		result.Evidence = evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)}
 	}
 	result.Diagnostics = mergeDiagnostics(collectedDiagnostics, parseSASDiagnostics(result.Log, opts.IncludeNotes), opts.IncludeNotes)
-	result.Status = classifyComputeStatus(result.State, result.Diagnostics, result.Evidence.Log)
-	applyComputeJobSYSCC(&result)
 	policy := opts.QCPolicy
 	if policy == "" {
 		policy = qcPolicyErrors
 	}
-	result.QC = evaluateQC(policy, result.Diagnostics, result.Evidence.Log)
-	applyComputeJobSYSCCQC(&result, policy)
+	gate := evaluateComputeGate(result.State, result.Diagnostics, result.Evidence.Log, result.JobConditionKnown, result.JobConditionCode, policy)
+	result.Status = gate.Status
+	result.QC = gate.QC
 	if result.QC.Status == qcFailed || (result.Status != statusSucceeded && result.Status != statusWarning) {
 		if result.Status == statusWarning {
-			result.Warnings = append(result.Warnings, "SAS log contains warnings")
+			result.Warnings = append(result.Warnings, "SAS log or remote job reports warnings")
 		}
 		return result, fmt.Errorf("compute step %s finished with status %s (QC %s)", job.ID, result.Status, result.QC.Status)
 	}
 	return result, nil
-}
-
-func applyComputeJobSYSCC(result *computeJobResult) {
-	if !result.JobConditionKnown || result.SYSCC == nil {
-		return
-	}
-	switch {
-	case *result.SYSCC >= 2 && (result.Status == statusSucceeded || result.Status == statusWarning):
-		result.Status = statusFailed
-	case *result.SYSCC == 1 && result.Status == statusSucceeded:
-		result.Status = statusWarning
-	}
-}
-
-func applyComputeJobSYSCCQC(result *computeJobResult, policy string) {
-	if policy != qcPolicyStrict || result.JobConditionKnown {
-		return
-	}
-	if result.QC.Status == qcFailed {
-		result.QC.Messages = append(result.QC.Messages, "strict QC requires a reported jobConditionCode; SYSCC is unknown")
-		return
-	}
-	result.QC.Status = qcFailed
-	result.QC.Messages = append(result.QC.Messages, "strict QC requires a reported jobConditionCode; SYSCC is unknown, not zero")
 }
 
 type workflowRunner struct {
