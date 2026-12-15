@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -85,6 +87,81 @@ func (c *Client) DownloadBatchFile(ctx context.Context, fileSetId string, fileNa
 	}
 
 	return content, nil
+}
+
+// BatchFileDownload describes one streamed Batch file download.
+type BatchFileDownload struct {
+	ContentType   string
+	ContentLength int64
+	BytesWritten  int64
+}
+
+// DownloadBatchFileToLimited streams a file into w with a local byte bound.
+// It verifies Content-Length when the provider supplies one, so a truncated
+// HTTP body is not mistaken for a complete file.
+func (c *Client) DownloadBatchFileToLimited(ctx context.Context, fileSetId string, fileName string, w io.Writer, maxBytes int64) (result BatchFileDownload, err error) {
+	if err := requireNonEmpty("fileSetId", fileSetId); err != nil {
+		return result, err
+	}
+	if err := requireNonEmpty("fileName", fileName); err != nil {
+		return result, err
+	}
+	resp, err := c.do(ctx, "DownloadBatchFileToLimited", apiCall{
+		method:  http.MethodGet,
+		path:    c.apiPath("/batch/fileSets/%s/files/%s", fileSetId, fileName),
+		accept:  AcceptOctetError,
+		rawBody: true,
+	})
+	if err != nil {
+		return result, err
+	}
+	defer resp.Body.Close()
+	result.ContentType = resp.Header().Get("Content-Type")
+	result.ContentLength = -1
+	if raw := strings.TrimSpace(resp.Header().Get("Content-Length")); raw != "" {
+		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
+			result.ContentLength = parsed
+		}
+	}
+	if result.ContentType != "" && strings.Contains(strings.ToLower(result.ContentType), "text/html") {
+		return result, fmt.Errorf("batch file %q returned an HTML response instead of file content", fileName)
+	}
+	if maxBytes > 0 {
+		w = &limitedWriter{writer: w, remaining: maxBytes}
+	}
+	result.BytesWritten, err = io.Copy(w, resp.Body)
+	if err != nil {
+		return result, fmt.Errorf("failed to copy batch file content: %w", err)
+	}
+	if maxBytes > 0 && result.BytesWritten > maxBytes {
+		return result, fmt.Errorf("batch file %q exceeds the %d byte local limit", fileName, maxBytes)
+	}
+	if result.ContentLength >= 0 && result.BytesWritten != result.ContentLength {
+		return result, fmt.Errorf("batch file %q is truncated: received %d of %d bytes", fileName, result.BytesWritten, result.ContentLength)
+	}
+	return result, nil
+}
+
+type limitedWriter struct {
+	writer    io.Writer
+	remaining int64
+}
+
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	if w.remaining <= 0 {
+		return 0, fmt.Errorf("local byte limit reached")
+	}
+	if int64(len(p)) > w.remaining {
+		n, err := w.writer.Write(p[:w.remaining])
+		w.remaining -= int64(n)
+		if err != nil {
+			return n, err
+		}
+		return n, fmt.Errorf("local byte limit reached")
+	}
+	n, err := w.writer.Write(p)
+	w.remaining -= int64(n)
+	return n, err
 }
 
 // OpenBatchFile returns a streaming reader for a file in a SAS Viya Batch file
