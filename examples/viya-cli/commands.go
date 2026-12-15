@@ -31,6 +31,9 @@ selected profile, endpoint, context, and token expiry without changing anything.
 	}
 	cmd.SetOut(ioStreams.stdout)
 	cmd.SetErr(ioStreams.stderr)
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return usageError{err: err}
+	})
 	cmd.Version = version
 	cmd.SetVersionTemplate("viya-cli {{.Version}}\n")
 	cmd.AddCommand(newVersionCommand(ioStreams))
@@ -55,7 +58,7 @@ func newRunCommand(ioStreams cliIO) *cobra.Command {
 		cfg: cliConfig{
 			Timeout:       5 * time.Minute,
 			PollInterval:  2 * time.Second,
-			IncludeOutput: true,
+			IncludeOutput: false,
 		},
 	}
 
@@ -378,7 +381,7 @@ type jobSubmitResult struct {
 
 func isTerminalJobExecutionState(state string) bool {
 	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "completed", "failed", "canceled", "cancelled", "timedout", "timed_out":
+	case "completed", "failed", "error", "canceled", "cancelled", "timedout", "timed_out":
 		return true
 	default:
 		return false
@@ -389,7 +392,7 @@ func classifyJobExecutionState(state string) string {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "completed":
 		return statusSucceeded
-	case "failed":
+	case "failed", "error":
 		return statusFailed
 	case "canceled", "cancelled":
 		return statusCanceled
@@ -598,26 +601,28 @@ to a file.`,
 }
 
 type jobExecutionActionResult struct {
-	SchemaVersion       int             `json:"schemaVersion"`
-	OK                  bool            `json:"ok"`
-	RunID               string          `json:"runId,omitempty"`
-	RequestID           string          `json:"requestId"`
-	RequestName         string          `json:"requestName,omitempty"`
-	RequestVersion      int             `json:"requestVersion,omitempty"`
-	RequestModifiedTime string          `json:"requestModifiedTime,omitempty"`
-	JobID               string          `json:"jobId,omitempty"`
-	State               string          `json:"state,omitempty"`
-	Status              string          `json:"status,omitempty"`
-	Diagnostics         []sasDiagnostic `json:"diagnostics,omitempty"`
-	QC                  qcSummary       `json:"qc"`
-	Evidence            evidenceBundle  `json:"evidence"`
-	ArtifactDir         string          `json:"artifactDir,omitempty"`
-	ArtifactError       string          `json:"artifactError,omitempty"`
-	ErrorCode           string          `json:"errorCode,omitempty"`
-	Phase               string          `json:"phase,omitempty"`
-	Resume              *resumeInfo     `json:"resume,omitempty"`
-	Warnings            []string        `json:"warnings,omitempty"`
-	Error               string          `json:"error,omitempty"`
+	SchemaVersion          int             `json:"schemaVersion"`
+	OK                     bool            `json:"ok"`
+	RunID                  string          `json:"runId,omitempty"`
+	RequestID              string          `json:"requestId"`
+	RequestName            string          `json:"requestName,omitempty"`
+	RequestVersion         int             `json:"requestVersion,omitempty"`
+	RequestModifiedTime    string          `json:"requestModifiedTime,omitempty"`
+	RequestVersionSource   string          `json:"requestVersionSource,omitempty"`
+	ObservedRequestVersion int             `json:"observedRequestVersion,omitempty"`
+	JobID                  string          `json:"jobId,omitempty"`
+	State                  string          `json:"state,omitempty"`
+	Status                 string          `json:"status,omitempty"`
+	Diagnostics            []sasDiagnostic `json:"diagnostics,omitempty"`
+	QC                     qcSummary       `json:"qc"`
+	Evidence               evidenceBundle  `json:"evidence"`
+	ArtifactDir            string          `json:"artifactDir,omitempty"`
+	ArtifactError          string          `json:"artifactError,omitempty"`
+	ErrorCode              string          `json:"errorCode,omitempty"`
+	Phase                  string          `json:"phase,omitempty"`
+	Resume                 *resumeInfo     `json:"resume,omitempty"`
+	Warnings               []string        `json:"warnings,omitempty"`
+	Error                  string          `json:"error,omitempty"`
 }
 
 func newJobsExecuteCommand(ioStreams cliIO, opts *jobsOptions) *cobra.Command {
@@ -687,67 +692,62 @@ command can run the new version.`,
 			result.JobID = job.ID
 			result.State = job.State
 			result.Resume = &resumeInfo{JobRequestID: requestID, JobID: job.ID}
-			if wait {
-				finalJob, waitErr := client.WaitJobExecutionJob(ctx, job.ID, cfg.PollInterval)
-				result.State = finalJob.State
-				if waitErr != nil {
-					result.Warnings = append(result.Warnings, "wait: "+waitErr.Error())
+			if strings.TrimSpace(job.ID) == "" {
+				result.OK = false
+				result.Status = statusUnknown
+				result.ErrorCode = "submit.missing_job_id"
+				result.Phase = "submit"
+				result.Error = "the Job Execution service accepted the request but did not return a job ID; no job can be queried and this is not a successful submission"
+				return writeJobActionResult(ioStreams, cfg.Output, result)
+			}
+
+			result.RequestVersionSource = "pre-submit-read"
+			if job.JobRequest != nil && job.JobRequest.ID != "" {
+				result.RequestVersionSource = "job-response"
+				result.ObservedRequestVersion = job.JobRequest.Version
+				if request.Version > 0 && job.JobRequest.Version > 0 && job.JobRequest.Version != request.Version {
+					result.OK = false
+					result.Status = statusUnknown
+					result.ErrorCode = "request.version_mismatch"
+					result.Phase = "submit"
+					result.Error = fmt.Sprintf("submitted job reports request version %d, but the pre-submit snapshot was version %d; the running flow version cannot be verified", job.JobRequest.Version, request.Version)
+					return writeJobActionResult(ioStreams, cfg.Output, result)
 				}
-			} else if !isTerminalJobExecutionState(result.State) {
+			} else {
+				result.Warnings = append(result.Warnings, "the job response has no jobRequest snapshot; request version metadata comes from the pre-submit read and the running version is unverified")
+			}
+
+			if !wait {
+				if isTerminalJobExecutionState(result.State) {
+					return finishJobExecution(ioStreams, client, cfg, artifact, request, &result, policy, "not-waited")
+				}
 				result.OK = true
 				result.Status = statusAccepted
 				result.QC = qcSummary{Policy: policy, Status: qcNotRun}
-				if artifact != nil {
-					dir, artifactErr := writeJobExecutionArtifacts(artifact.Dir, request, result, viya.JobExecutionLogInfo{})
-					if artifactErr == nil {
-						result.ArtifactDir = dir
-					} else {
-						result.ArtifactError = artifactErr.Error()
-					}
+				result.Warnings = append(result.Warnings, "job was accepted but not waited; accepted is not a completed execution")
+				return writeJobActionResultWithArtifacts(ioStreams, cfg.Output, artifact, request, &result, viya.JobExecutionLogInfo{})
+			}
+
+			finalJob, waitErr := client.WaitJobExecutionJob(ctx, job.ID, cfg.PollInterval)
+			result.State = finalJob.State
+			if waitErr != nil {
+				result.OK = false
+				result.Status = statusUnknown
+				switch {
+				case ctx.Err() == context.DeadlineExceeded:
+					result.Status = statusTimedOut
+				case ctx.Err() != nil:
+					result.Status = statusCanceled
 				}
-				return writeJobActionResult(ioStreams, cfg.Output, result)
-			}
-			info, infoErr := client.GetJobExecutionJob(ctx, job.ID)
-			if infoErr == nil {
-				result.State = info.State
-			}
-			if infoErr != nil {
-				result.Warnings = append(result.Warnings, "get job: "+infoErr.Error())
-			}
-			logInfo, logErr := client.GetJobExecutionJobLogInfo(context.WithoutCancel(ctx), job.ID)
-			if logErr != nil {
-				result.Warnings = append(result.Warnings, "get log: "+logErr.Error())
-				result.Evidence.Log = newEvidencePart(evidenceMissing)
-				result.Evidence.Log.Error = logErr.Error()
-			} else if logInfo.Available {
-				result.Evidence.Log = evidenceTextPart(logInfo.Content, evidenceComplete, "job-logLocation")
-			} else {
-				result.Evidence.Log = newEvidencePart(evidenceMissing)
-				result.Evidence.Log.Error = logInfo.Reason
-				result.Warnings = append(result.Warnings, "job log unavailable: "+logInfo.Reason)
-			}
-			result.Diagnostics = parseSASDiagnostics(logInfo.Content, false)
-			result.Status = classifyComputeStatus(result.State, result.Diagnostics, result.Evidence.Log)
-			result.QC = evaluateQC(policy, result.Diagnostics, result.Evidence.Log)
-			result.OK = statusOK(result.Status, result.QC)
-			if !result.OK {
-				result.ErrorCode = "execute.failed"
+				result.ErrorCode = "execute.wait_failed"
 				result.Phase = "execute"
-				result.Error = fmt.Sprintf("deployed job request %s finished with state %q (QC %s)", requestID, result.State, result.QC.Status)
+				result.Error = "wait did not complete: " + waitErr.Error()
+				result.Warnings = append(result.Warnings, "local wait stopped; the remote Job Execution job may still be running. Re-query with `viya-cli jobs status --id "+job.ID+"`; this CLI did not cancel the remote job")
+				result.Evidence.Log = newEvidencePart(evidenceNotRequested)
+				result.Evidence.Listing = newEvidencePart(evidenceNotRequested)
+				return writeJobActionResultWithArtifacts(ioStreams, cfg.Output, artifact, request, &result, viya.JobExecutionLogInfo{})
 			}
-			if artifact != nil {
-				dir, artifactErr := writeJobExecutionArtifacts(artifact.Dir, request, result, logInfo)
-				if artifactErr != nil {
-					result.ArtifactError = artifactErr.Error()
-					result.OK = false
-					result.ErrorCode = "artifact.failed"
-					result.Phase = "artifacts"
-					result.Error = result.Error + "; artifacts: " + artifactErr.Error()
-				} else {
-					result.ArtifactDir = dir
-				}
-			}
-			return writeJobActionResult(ioStreams, cfg.Output, result)
+			return finishJobExecution(ioStreams, client, cfg, artifact, request, &result, policy, "waited")
 		},
 	}
 	cmd.Flags().StringVar(&requestID, "request-id", "", "Persisted Job Execution request ID (not a job name)")
@@ -756,6 +756,84 @@ command can run the new version.`,
 	cmd.Flags().StringVar(&qcPolicy, "qc", "", "QC gate: off, errors (default), warnings, or strict")
 	cmd.Flags().DurationVar(&opts.cfg.PollInterval, "poll-interval", opts.cfg.PollInterval, "Job polling interval")
 	return cmd
+}
+
+// finishJobExecution reads the final job record and log, classifies execution
+// and QC separately, and never turns an accepted or unknown state into success.
+func finishJobExecution(ioStreams cliIO, client *viya.Client, cfg cliConfig, artifact *artifactSession, request viya.JobExecutionRequest, result *jobExecutionActionResult, policy string, waitMode string) error {
+	readCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	info, infoErr := client.GetJobExecutionJob(readCtx, result.JobID)
+	if infoErr == nil {
+		result.State = info.State
+		if info.Error != nil && info.Error.Message != "" {
+			result.Warnings = append(result.Warnings, "job error: "+info.Error.Message)
+		}
+	} else {
+		result.Warnings = append(result.Warnings, "get job: "+infoErr.Error())
+	}
+	var logInfo viya.JobExecutionLogInfo
+	logInfo, logErr := client.GetJobExecutionJobLogInfo(readCtx, result.JobID)
+	if logErr != nil {
+		result.Warnings = append(result.Warnings, "get log: "+logErr.Error())
+		result.Evidence.Log = newEvidencePart(evidenceMissing)
+		result.Evidence.Log.Error = logErr.Error()
+	} else if logInfo.Available {
+		status := evidenceComplete
+		if strings.TrimSpace(logInfo.Content) == "" {
+			status = evidenceEmpty
+		}
+		result.Evidence.Log = evidenceTextPart(logInfo.Content, status, "job-logLocation")
+	} else {
+		result.Evidence.Log = newEvidencePart(evidenceMissing)
+		result.Evidence.Log.Error = logInfo.Reason
+		result.Warnings = append(result.Warnings, "job log unavailable: "+logInfo.Reason)
+	}
+	result.Diagnostics = mergeDiagnostics(nil, parseSASDiagnostics(logInfo.Content, false), false)
+	result.Status = classifyComputeStatus(result.State, result.Diagnostics, result.Evidence.Log)
+	if infoErr == nil && info.Error != nil && info.Error.Message != "" && result.Status == statusSucceeded {
+		result.Status = statusFailed
+	}
+	result.QC = evaluateQC(policy, result.Diagnostics, result.Evidence.Log)
+	result.OK = statusOK(result.Status, result.QC)
+	if !result.OK {
+		result.ErrorCode = "execute.failed"
+		result.Phase = "execute"
+		result.Error = fmt.Sprintf("deployed job request %s finished with state %q (QC %s)", result.RequestID, result.State, result.QC.Status)
+		if result.Evidence.Log.Status == evidenceMissing || result.Evidence.Log.Status == evidencePartial || result.Evidence.Log.Status == evidenceEmpty {
+			result.ErrorCode = "evidence.incomplete"
+			result.Phase = "evidence"
+			result.Error = fmt.Sprintf("job %s log evidence is %s; success cannot be asserted", result.JobID, result.Evidence.Log.Status)
+		}
+	}
+	if result.Status == statusAccepted || (waitMode == "waited" && !isTerminalJobExecutionState(result.State)) {
+		result.OK = false
+		result.Status = statusUnknown
+		result.ErrorCode = "execute.wait_incomplete"
+		result.Phase = "execute"
+		result.Error = fmt.Sprintf("job %s did not reach a verified terminal state (last state %q)", result.JobID, result.State)
+	}
+	return writeJobActionResultWithArtifacts(ioStreams, cfg.Output, artifact, request, result, logInfo)
+}
+
+func writeJobActionResultWithArtifacts(ioStreams cliIO, output string, artifact *artifactSession, request viya.JobExecutionRequest, result *jobExecutionActionResult, logInfo viya.JobExecutionLogInfo) error {
+	if artifact != nil {
+		dir, artifactErr := writeJobExecutionArtifacts(artifact.Dir, request, *result, logInfo)
+		if artifactErr != nil {
+			result.ArtifactError = artifactErr.Error()
+			result.OK = false
+			result.ErrorCode = "artifact.failed"
+			result.Phase = "artifacts"
+			if result.Error == "" {
+				result.Error = artifactErr.Error()
+			} else {
+				result.Error += "; artifacts: " + artifactErr.Error()
+			}
+		} else {
+			result.ArtifactDir = dir
+		}
+	}
+	return writeJobActionResult(ioStreams, output, *result)
 }
 
 func newJobsRequestsCommand(ioStreams cliIO, opts *jobsOptions) *cobra.Command {
