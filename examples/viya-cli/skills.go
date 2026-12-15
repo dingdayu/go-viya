@@ -90,7 +90,7 @@ an identical reinstall is reported as already installed.`,
   viya-cli skills install --dir ./skills
   viya-cli skills install --project --force`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			target, err := resolveSkillsTarget(dir, project, user)
+			target, err := resolveSkillsTarget(dir, project, user, cmd.Flags().Changed("dir"))
 			if err != nil {
 				return err
 			}
@@ -109,7 +109,7 @@ an identical reinstall is reported as already installed.`,
 	return cmd
 }
 
-func resolveSkillsTarget(dir string, project, user bool) (string, error) {
+func resolveSkillsTarget(dir string, project, user bool, dirSet bool) (string, error) {
 	count := 0
 	if project {
 		count++
@@ -117,8 +117,11 @@ func resolveSkillsTarget(dir string, project, user bool) (string, error) {
 	if user {
 		count++
 	}
+	if dirSet {
+		count++
+	}
 	if count > 1 {
-		return "", fmt.Errorf("--project and --user are mutually exclusive")
+		return "", usageErrorf("choose exactly one install target: --project, --user, or --dir (they are mutually exclusive)")
 	}
 	if project {
 		return ".opencode/skills", nil
@@ -131,7 +134,7 @@ func resolveSkillsTarget(dir string, project, user bool) (string, error) {
 		return filepath.Join(home, ".config", "opencode", "skills"), nil
 	}
 	if strings.TrimSpace(dir) == "" {
-		return "", fmt.Errorf("--dir must not be empty")
+		return "", usageErrorf("--dir must not be empty")
 	}
 	return dir, nil
 }
@@ -142,6 +145,13 @@ func installEmbeddedSkill(ioStreams cliIO, skill embeddedSkill, targetRoot strin
 		return err
 	}
 	targetDir := filepath.Join(targetRoot, skill.Name)
+	type installFile struct {
+		relative string
+		target   string
+		content  []byte
+		write    bool
+	}
+	plan := make([]installFile, 0, len(files))
 	conflicts := []string{}
 	for _, relative := range files {
 		content, err := fs.ReadFile(skill.Files, filepath.ToSlash(filepath.Join(skill.Root, relative)))
@@ -150,14 +160,15 @@ func installEmbeddedSkill(ioStreams cliIO, skill embeddedSkill, targetRoot strin
 		}
 		target := filepath.Join(targetDir, relative)
 		existing, readErr := os.ReadFile(target)
-		if readErr == nil {
-			if string(existing) == string(content) {
-				continue
-			}
+		switch {
+		case readErr == nil && string(existing) == string(content):
+			plan = append(plan, installFile{relative: relative, target: target, content: content})
+		case readErr == nil:
 			conflicts = append(conflicts, target)
-			continue
-		}
-		if !os.IsNotExist(readErr) {
+			plan = append(plan, installFile{relative: relative, target: target, content: content, write: force})
+		case os.IsNotExist(readErr):
+			plan = append(plan, installFile{relative: relative, target: target, content: content, write: true})
+		default:
 			return fmt.Errorf("inspect %s: %w", target, readErr)
 		}
 	}
@@ -165,27 +176,58 @@ func installEmbeddedSkill(ioStreams cliIO, skill embeddedSkill, targetRoot strin
 		return fmt.Errorf("skill %s has %d modified file(s) at %s; reinstall with --force to replace them (existing files were left unchanged): %s", skill.Name, len(conflicts), targetDir, strings.Join(conflicts, ", "))
 	}
 
-	for _, relative := range files {
-		content, err := fs.ReadFile(skill.Files, filepath.ToSlash(filepath.Join(skill.Root, relative)))
-		if err != nil {
-			return err
+	writeRoot := targetDir
+	staging := ""
+	if info, err := os.Stat(targetDir); err == nil && !info.IsDir() {
+		return fmt.Errorf("skill target %s exists and is not a directory", targetDir)
+	}
+	if _, err := os.Stat(targetDir); os.IsNotExist(err) {
+		if err := os.MkdirAll(filepath.Dir(targetDir), 0o700); err != nil {
+			return fmt.Errorf("create skill parent directory %s: %w", filepath.Dir(targetDir), err)
 		}
-		target := filepath.Join(targetDir, relative)
+		staging, err = os.MkdirTemp(filepath.Dir(targetDir), ".viya-cli-skill-*")
+		if err != nil {
+			return fmt.Errorf("stage skill %s: %w", skill.Name, err)
+		}
+		defer func() {
+			if staging != "" {
+				_ = os.RemoveAll(staging)
+			}
+		}()
+		writeRoot = staging
+	}
+
+	wrote := 0
+	for _, file := range plan {
+		if !file.write {
+			continue
+		}
+		target := filepath.Join(writeRoot, file.relative)
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return fmt.Errorf("create skill directory %s: %w", filepath.Dir(target), err)
 		}
-		if err := os.WriteFile(target, content, 0o600); err != nil {
+		if err := writeFileAtomic(target, file.content, 0o600); err != nil {
 			return fmt.Errorf("write %s: %w", target, err)
 		}
+		wrote++
+	}
+	if staging != "" {
+		if err := os.Rename(staging, targetDir); err != nil {
+			return fmt.Errorf("install skill %s into %s: %w", skill.Name, targetDir, err)
+		}
+		staging = ""
 	}
 	absolute, err := filepath.Abs(filepath.Join(targetDir, "SKILL.md"))
 	if err != nil {
 		absolute = filepath.Join(targetDir, "SKILL.md")
 	}
-	if len(conflicts) > 0 {
+	switch {
+	case wrote == 0 && len(conflicts) == 0:
+		_, err = fmt.Fprintf(ioStreams.stdout, "already installed %s -> %s (no files changed)\n", skill.Name, absolute)
+	case len(conflicts) > 0:
 		_, err = fmt.Fprintf(ioStreams.stdout, "installed %s -> %s (replaced %d modified file(s))\n", skill.Name, absolute, len(conflicts))
-	} else {
-		_, err = fmt.Fprintf(ioStreams.stdout, "installed %s -> %s\n", skill.Name, absolute)
+	default:
+		_, err = fmt.Fprintf(ioStreams.stdout, "installed %s -> %s (%d file(s) written)\n", skill.Name, absolute, wrote)
 	}
 	return err
 }

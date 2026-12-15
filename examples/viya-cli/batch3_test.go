@@ -87,6 +87,31 @@ func TestJobsExecuteDoesNotSubmitWhenRequestIsMissing(t *testing.T) {
 	}
 }
 
+func TestStudioExportCodeRejectsEmptyCodeWithoutWriting(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/studioDevelopment/code" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":"   "}`))
+			return
+		}
+		t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+	}))
+	defer server.Close()
+
+	out := filepath.Join(t.TempDir(), "generated.sas")
+	stdout, _, err := executeCLI("studio", "--base-url", server.URL, "--access-token", "t", "-o", "json",
+		"export-code", "--source", "content", "--path", "/Users/me/flow.flw", "--out", out)
+	if err == nil {
+		t.Fatalf("studio export error = nil, want empty-code failure; stdout=%s", stdout)
+	}
+	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
+		t.Fatal("studio export wrote an empty review file")
+	}
+	if !strings.Contains(stdout, "studio.empty_code") {
+		t.Fatalf("stdout = %s, want empty-code error code", stdout)
+	}
+}
+
 func TestStudioExportCodeWritesFileWithoutExecuting(t *testing.T) {
 	executed := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

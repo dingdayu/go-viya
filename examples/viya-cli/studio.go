@@ -12,21 +12,23 @@ import (
 )
 
 type studioExportResult struct {
-	SchemaVersion int    `json:"schemaVersion"`
-	OK            bool   `json:"ok"`
-	Source        string `json:"source,omitempty"`
-	Reference     string `json:"reference,omitempty"`
-	MediaType     string `json:"mediaType,omitempty"`
-	ContextID     string `json:"contextId,omitempty"`
-	SessionID     string `json:"sessionId,omitempty"`
-	OutPath       string `json:"outPath,omitempty"`
-	Bytes         int    `json:"bytes,omitempty"`
-	SHA256        string `json:"sha256,omitempty"`
-	InitCode      bool   `json:"initCode"`
-	WrapperCode   bool   `json:"wrapperCode"`
-	UserAutoExec  bool   `json:"userAutoExec"`
-	Executed      bool   `json:"executed"`
-	Error         string `json:"error,omitempty"`
+	SchemaVersion       int    `json:"schemaVersion"`
+	OK                  bool   `json:"ok"`
+	Source              string `json:"source,omitempty"`
+	Reference           string `json:"reference,omitempty"`
+	MediaType           string `json:"mediaType,omitempty"`
+	ContextID           string `json:"contextId,omitempty"`
+	SessionID           string `json:"sessionId,omitempty"`
+	SessionMayBeCreated bool   `json:"sessionMayBeCreated"`
+	OutPath             string `json:"outPath,omitempty"`
+	Bytes               int    `json:"bytes,omitempty"`
+	SHA256              string `json:"sha256,omitempty"`
+	InitCode            bool   `json:"initCode"`
+	WrapperCode         bool   `json:"wrapperCode"`
+	UserAutoExec        bool   `json:"userAutoExec"`
+	Executed            bool   `json:"executed"`
+	ErrorCode           string `json:"errorCode,omitempty"`
+	Error               string `json:"error,omitempty"`
 }
 
 func newStudioCommand(ioStreams cliIO) *cobra.Command {
@@ -61,15 +63,18 @@ func newStudioExportCodeCommand(ioStreams cliIO, opts *studioOptions) *cobra.Com
 		Long: `Ask Studio Development for the code generated from a SAS Content or Compute item.
 
 This command writes the generated SAS to --out and never executes, deploys, or
-modifies the source flow. Generated code is useful for review and debugging;
-re-running it with another context, session, or external dependency may not be
-equivalent to the original flow.`,
-		Example: `  viya-cli studio export-code --source content --path "/Users/me/flow.flw" --media-type dataflow --out ./generated.sas
-  viya-cli studio export-code --source compute --path "/home/me/program.sas" --media-type program --context-id ctx-1 --out ./generated.sas`,
+modifies the source flow. A Compute reference may cause the deployment to create
+a short-lived reading session; pass --session-id to reuse a session or inspect
+the returned sessionMayBeCreated flag. Generated code is useful for review and
+debugging; re-running it with another context, session, or external dependency
+may not be equivalent to the original flow.`,
+		Example: `  viya-cli studio export-code --source content --path "/Users/me/flow.flw" --media-type application/vnd.sas.dataflow --out ./generated.sas
+  viya-cli studio export-code --source compute --path "/home/me/program.sas" --media-type application/vnd.sas.program --context-id ctx-1 --out ./generated.sas`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			result := studioExportResult{SchemaVersion: cliResultSchemaVersion, Source: source, Reference: path, MediaType: mediaType, OutPath: outPath, InitCode: initCode, WrapperCode: wrapperCode, UserAutoExec: !noAutoExec, ContextID: contextID, SessionID: sessionID}
+			result := studioExportResult{SchemaVersion: cliResultSchemaVersion, Source: source, Reference: path, MediaType: mediaType, OutPath: outPath, InitCode: initCode, WrapperCode: wrapperCode, UserAutoExec: !noAutoExec, ContextID: contextID, SessionID: sessionID, SessionMayBeCreated: source == "compute"}
 			fail := func(code string, err error) error {
+				result.ErrorCode = code
 				result.Error = err.Error()
 				return writeStudioExportResult(ioStreams, opts.cfg.Output, result, code)
 			}
@@ -88,14 +93,25 @@ equivalent to the original flow.`,
 				} else {
 					mediaType = "application/vnd.sas.program"
 				}
+				result.MediaType = mediaType
 			}
 			if strings.HasSuffix(outPath, string(filepath.Separator)) {
 				return fail("usage.invalid_output", fmt.Errorf("--out must be a file path, not a directory"))
 			}
-			if !force {
-				if _, err := os.Stat(outPath); err == nil {
+			switch mediaType {
+			case "application/vnd.sas.dataflow", "application/vnd.sas.program":
+			default:
+				return fail("usage.invalid_media_type", fmt.Errorf("--media-type must be application/vnd.sas.dataflow or application/vnd.sas.program, got %q", mediaType))
+			}
+			if info, statErr := os.Stat(outPath); statErr == nil {
+				if info.IsDir() {
+					return fail("usage.invalid_output", fmt.Errorf("--out %s is a directory; pass a file path", outPath))
+				}
+				if !force {
 					return fail("output.exists", fmt.Errorf("%s already exists; pass --force to overwrite it", outPath))
 				}
+			} else if !os.IsNotExist(statErr) {
+				return fail("output.write_failed", statErr)
 			}
 
 			client, ctx, cancel, cfg, err := newConfiguredClientContext(cmd.Context(), opts.cfg)
@@ -117,11 +133,20 @@ equivalent to the original flow.`,
 			if err != nil {
 				return fail("studio.generate_failed", err)
 			}
-			if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil && filepath.Dir(outPath) != "." {
+			if strings.TrimSpace(response.Code) == "" {
+				return fail("studio.empty_code", fmt.Errorf("Studio returned no generated code; refusing to write an empty review file"))
+			}
+			if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
 				return fail("output.write_failed", err)
 			}
-			if err := os.WriteFile(outPath, []byte(response.Code), 0o600); err != nil {
-				return fail("output.write_failed", err)
+			var writeErr error
+			if force {
+				writeErr = writeFileAtomic(outPath, []byte(response.Code), 0o600)
+			} else {
+				writeErr = writeFileExclusive(outPath, []byte(response.Code), 0o600)
+			}
+			if writeErr != nil {
+				return fail("output.write_failed", writeErr)
 			}
 			result.OK = true
 			result.Bytes = len(response.Code)
