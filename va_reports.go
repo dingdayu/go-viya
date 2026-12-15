@@ -1,6 +1,7 @@
 package viya
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,12 +15,32 @@ const (
 	AcceptVAReportOperations = "application/vnd.sas.report.operations.results+json, application/json, " + AcceptSASError
 	// ContentTypeVAReportOperations is the request media type for report operations.
 	ContentTypeVAReportOperations = "application/vnd.sas.report.operations.request+json"
+	// AcceptVAReportContent negotiates the persisted report content document.
+	AcceptVAReportContent = "application/vnd.sas.report.content+json, application/json, " + AcceptSASError
 )
 
 // ErrVAReportExportPending reports that a Visual Analytics export returned an
 // asynchronous continuation instead of bytes. The caller must poll the returned
 // job location on a deployment that supports it.
 var ErrVAReportExportPending = errors.New("viya: Visual Analytics export is pending")
+
+// VAReportExportPendingError carries the same-origin job location returned for
+// an asynchronous export. It unwraps to ErrVAReportExportPending so existing
+// errors.Is checks keep working.
+type VAReportExportPendingError struct {
+	Location string
+	JobID    string
+}
+
+func (e *VAReportExportPendingError) Error() string {
+	if e.JobID != "" {
+		return fmt.Sprintf("%v: job %s at %s", ErrVAReportExportPending, e.JobID, e.Location)
+	}
+	return fmt.Sprintf("%v: %s", ErrVAReportExportPending, e.Location)
+}
+
+// Unwrap preserves errors.Is(err, ErrVAReportExportPending).
+func (e *VAReportExportPendingError) Unwrap() error { return ErrVAReportExportPending }
 
 // VAReportOperationsRequest is the root object for Visual Analytics report
 // operations (addData, changeData, addPage, addObject, setParameterValue).
@@ -121,7 +142,7 @@ func (c *Client) GetVAReportMetadata(ctx context.Context, reportID string) (meta
 	}
 	resp, err := c.do(ctx, "GetVAReportMetadata", apiCall{
 		method: http.MethodGet,
-		path:   c.apiPath("/visualAnalytics/reports/%s", reportID),
+		path:   c.apiPath("/reports/reports/%s", reportID),
 		accept: AcceptJSONError,
 		result: &metadata,
 	})
@@ -131,19 +152,44 @@ func (c *Client) GetVAReportMetadata(ctx context.Context, reportID string) (meta
 	return metadata, resp.Header().Get("ETag"), nil
 }
 
-// GetVAReportContent returns the report definition document. The caller must
-// still verify data bindings; a successful response is not a binding check.
+// GetVAReportContent returns the persisted report definition document from the
+// Reports service. The caller must still verify data bindings structurally; a
+// successful response is not a binding check.
 func (c *Client) GetVAReportContent(ctx context.Context, reportID string) (content map[string]any, err error) {
 	if err := requireNonEmpty("reportID", reportID); err != nil {
 		return nil, err
 	}
 	_, err = c.do(ctx, "GetVAReportContent", apiCall{
 		method: http.MethodGet,
-		path:   c.apiPath("/visualAnalytics/reports/%s/content", reportID),
-		accept: AcceptJSONError,
+		path:   c.apiPath("/reports/reports/%s/content", reportID),
+		accept: AcceptVAReportContent,
 		result: &content,
 	})
 	return content, err
+}
+
+// CreateVAReportFromTemplate derives a new report from a template while
+// applying the operations in the same request. The Visual Analytics report
+// operation contract treats the presence of resultFolder/resultReportName as a
+// request to create a new report, so the template is never modified and the new
+// report is not exposed with a partially applied binding.
+func (c *Client) CreateVAReportFromTemplate(ctx context.Context, templateID string, req VAReportOperationsRequest, etag string) (resp VAReportOperationsResponse, err error) {
+	if err := requireNonEmpty("templateID", templateID); err != nil {
+		return resp, err
+	}
+	if strings.TrimSpace(req.ResultFolder) == "" && strings.TrimSpace(req.ResultReportName) == "" {
+		return resp, fmt.Errorf("creating a report from template %s requires resultFolder or resultReportName", templateID)
+	}
+	_, err = c.do(ctx, "CreateVAReportFromTemplate", apiCall{
+		method:      http.MethodPut,
+		path:        c.apiPath("/visualAnalytics/reports/%s", templateID),
+		accept:      AcceptVAReportOperations,
+		contentType: ContentTypeVAReportOperations,
+		body:        req,
+		ifMatch:     etag,
+		result:      &resp,
+	})
+	return resp, err
 }
 
 // ExportVAReportPNG exports a PNG of the report or one report object.
@@ -177,7 +223,7 @@ func (c *Client) ExportVAReportPNG(ctx context.Context, reportID string, opts VA
 		return nil, "", err
 	}
 	if resp.StatusCode() == http.StatusSeeOther {
-		return nil, "", fmt.Errorf("%w: location %s", ErrVAReportExportPending, resp.Header().Get("Location"))
+		return nil, "", c.vaExportPendingError(resp.Header().Get("Location"))
 	}
 	contentType = resp.Header().Get("Content-Type")
 	if !strings.HasPrefix(strings.ToLower(contentType), "image/png") {
@@ -187,6 +233,9 @@ func (c *Client) ExportVAReportPNG(ctx context.Context, reportID string, opts VA
 	content, err = readAllLimited(resp.Body)
 	if err != nil {
 		return nil, contentType, fmt.Errorf("read report image: %w", err)
+	}
+	if !bytes.HasPrefix(content, []byte("\x89PNG\r\n\x1a\n")) {
+		return nil, contentType, fmt.Errorf("report export is not a complete PNG image")
 	}
 	return content, contentType, nil
 }
@@ -215,7 +264,7 @@ func (c *Client) ExportVAReportPDF(ctx context.Context, reportID string, opts VA
 		return nil, err
 	}
 	if resp.StatusCode() == http.StatusSeeOther {
-		return nil, fmt.Errorf("%w: location %s", ErrVAReportExportPending, resp.Header().Get("Location"))
+		return nil, c.vaExportPendingError(resp.Header().Get("Location"))
 	}
 	contentType := resp.Header().Get("Content-Type")
 	if !strings.HasPrefix(strings.ToLower(contentType), "application/pdf") {
@@ -226,7 +275,28 @@ func (c *Client) ExportVAReportPDF(ctx context.Context, reportID string, opts VA
 	if err != nil {
 		return nil, fmt.Errorf("read report PDF: %w", err)
 	}
+	if !bytes.HasPrefix(content, []byte("%PDF-")) || !bytes.Contains(content, []byte("%%EOF")) {
+		return nil, fmt.Errorf("report export is not a complete PDF document")
+	}
 	return content, nil
+}
+
+// vaExportPendingError resolves the asynchronous job location and refuses a
+// cross-origin or user-info link before it is handed to the caller.
+func (c *Client) vaExportPendingError(location string) error {
+	trimmed := strings.TrimSpace(location)
+	if trimmed == "" {
+		return fmt.Errorf("%w: export returned 303 without a Location", ErrVAReportExportPending)
+	}
+	resolved, err := c.Resolve(trimmed)
+	if err != nil {
+		return fmt.Errorf("asynchronous export returned an unsafe job location: %w", err)
+	}
+	jobID := ""
+	if segments := strings.Split(strings.Trim(resolved.Path, "/"), "/"); len(segments) > 0 {
+		jobID = segments[len(segments)-1]
+	}
+	return &VAReportExportPendingError{Location: resolved.String(), JobID: jobID}
 }
 
 func readAllLimited(r io.Reader) ([]byte, error) {
