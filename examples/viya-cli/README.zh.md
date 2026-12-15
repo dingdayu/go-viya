@@ -15,8 +15,8 @@ CLI 复用根模块 `github.com/dingdayu/go-viya` 的 typed client、context、�
 优先使用带版本号和 SHA-256 的发布包：
 
 ```bash
-tar -xzf viya-cli_v0.10.0_linux_amd64.tar.gz
-sha256sum -c viya-cli_v0.10.0_linux_amd64.tar.gz.sha256
+sha256sum -c viya-cli_v1.0.0_linux_amd64.tar.gz.sha256
+tar -xzf viya-cli_v1.0.0_linux_amd64.tar.gz
 ./viya-cli --version
 ```
 
@@ -27,7 +27,12 @@ cd examples/viya-cli
 go install .
 ```
 
-发布包由 `scripts/package-cli.sh` 构建。`MODE=module` 不依赖 Git checkout 或本地 replace，需在对应 SDK 版本发布后作为发布门禁；`MODE=workspace` 是开发与 CI smoke test 路径。CI 只上传制品，不执行外部发布。
+v1 的 CI 归档平台为 `linux/amd64`。`.tar.gz` 与 `.sha256` 必须来自同一
+Release 或 workflow artifact，先校验 SHA-256 再解包；归档内同时包含
+`viya-cli`、`README.md`、`README.zh.md` 和 `LICENSE`。其他平台请使用 `GOOS`/`GOARCH`
+从源码构建。
+
+发布包由 `scripts/package-cli.sh` 构建。`MODE=candidate SDK_DIR=../..` 通过 Go workspace 用未发布候选 SDK 验证 CLI；`MODE=module SDK_VERSION=v1.1.0` 是发布门禁，要求匹配的 SDK 标签已发布；`MODE=workspace` 是开发路径。SDK 标签为 `vX.Y.Z`，CLI 标签为 `viya-cli-vX.Y.Z`。CI 只上传制品，不执行外部发布。
 
 ## 认证与环境选择
 
@@ -41,12 +46,12 @@ viya-cli auth status --profile clinical
 CI 应从受管密钥来源注入 token 或 client credentials。CLI 只读官方 `~/.sas` 缓存，不刷新、不修复、不注销，也不宣称支持 SSO 或自动刷新。
 
 ```bash
-viya-cli auth status --check              # 一次只读身份请求
-viya-cli auth status --sas-config-dir /managed/sas -o json
+viya-cli auth status --profile clinical --check  # 一次只读身份请求
+viya-cli auth status --profile clinical --sas-config-dir /managed/sas -o json
 viya-cli --ca-cert /etc/pki/enterprise-ca.pem run --file program.sas
 ```
 
-`auth status` 分别报告 `configParseable`、`ready` 和 `remoteVerified`。缺少 endpoint 或凭证时配置可解析但未就绪，并返回非零认证退出码。`--check` 调用官方 `/identities/users/@currentUser`，不会把目录列表第一项当作当前用户，也不要求目录查询权限。只有 `remoteVerified=true` 才表示 token 已被远端接受。
+`auth status` 在本地校验 endpoint URL、CA 和凭证组，不发网络请求；分别报告 `configParseable`、`ready` 和 `remoteVerified`。缺少 endpoint 或凭证时配置可解析但未就绪，并返回非零认证退出码。`--check` 调用官方 `/identities/users/@currentUser`，不会把目录列表第一项当作当前用户，也不要求目录查询权限。只有 `remoteVerified=true` 才表示 token 已被远端接受。
 
 endpoint 和认证来源按整组选择，不会把某个 profile 的缓存 token 发往另一个显式 endpoint。profile 缺失、多 profile 歧义、配置损坏、token 过期都会给出脱敏、可行动的错误。endpoint 与凭证都显式提供时不读取官方 `~/.sas` 缓存，无关坏缓存不能覆盖显式认证组。缓存 token 与 expiry 必须同源；legacy 布局的 token 不会借用官方 profile 的 expiry。password grant 是否可用取决于部署的 SAS Logon 配置。TLS 校验始终开启，`--ca-cert` 同时作用于 OAuth token 请求和 Viya API 调用。
 
@@ -90,7 +95,7 @@ viya-cli run --file program.sas --qc strict --print-log
 - `jobConditionKnown` 与 `syscc`：未知 SYSCC 不会伪装成 0
 - `diagnostics`、`warnings`、`resume`、`artifactDir`、`errorCode`、`phase`
 
-默认 QC 为 `errors`：Compute 作业即使 `completed`，日志含 SAS `ERROR` 也失败。`--qc warnings`（或兼容的 `--fail-on-warning`）对 WARNING 也失败；`--qc strict` 还要求完整日志证据和实际返回的 `jobConditionCode`；缺失的 SYSCC 是 unknown，不是 0。`--qc off` 只记录诊断、不做门禁。
+默认 QC 为 `errors`：Compute 作业即使 `completed`，日志含 SAS `ERROR` 也失败。`--qc warnings`（或兼容的 `--fail-on-warning`）对 WARNING 也失败；远端 warning（SYSCC=1 或 Compute warning 状态）遵循同一门禁：`errors` 记录但不失败，`warnings`/`strict` 失败。`--qc strict` 还要求完整日志证据和实际返回的 `jobConditionCode`；缺失的 SYSCC 是 unknown，不是 0。`--qc off` 只记录诊断、不做门禁。
 
 日志优先按官方 typed collection 分页读取，并验证 text 回退。官方 `type:error`/`type:warning` 行即使文本没有 `ERROR`/`WARNING` 前缀也会被诊断；文本回退单独解析前缀。重复、错位、短页、中断或不支持的媒体类型返回 partial/missing，不会标 complete。结果区分空、缺失、部分和完整；缺失、空或截断的必要日志不能通过严格 QC。JSON 默认不内嵌原始日志/listing，需要时加 `--include-output`；文本模式需要完整输出时用 `--print-log`。
 
@@ -104,7 +109,7 @@ viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
   --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
 ```
 
-SAS 程序负责通过 ODS 生成 RTF/PDF；CLI 负责从 Batch file set 收集声明文件、核对名称/大小/哈希并记录来源 job。结果分别表示 SAS 执行（`status`）与 `deliverables`（`collected`、`missing`、`unreadable`、`incomplete`、`unsupported`）。作业可能仍在运行、等待超时或状态未知时保留 file set；预期文件未收齐前也不清理。作业完成但文件缺失不等于交付成功。`--expect-file` 必须配合 `--artifact-dir`，重复文件名会在提交前被拒绝。`batch run` 默认不把 STDOUT/STDERR 放进 JSON，需要时加 `--include-output`。
+SAS 程序负责通过 ODS 生成 RTF/PDF；CLI 负责从 Batch file set 收集声明文件、核对名称/大小/哈希并记录来源 job。结果分别表示 SAS 执行（`status`）与 `deliverables`（`collected`、`missing`、`unreadable`、`incomplete`、`unsupported`）。作业可能仍在运行、等待超时或状态未知时保留 file set；预期文件未收齐前也不清理。作业完成但文件缺失不等于交付成功。`--expect-file` 必须配合 `--artifact-dir`，重复文件名会在提交前被拒绝。收集遵循 `--timeout`，使用有界流式写入；HTML 错误页、截断响应和无效 RTF/PDF 不会被标为 collected，并保留 file set 与恢复 ID。`batch run` 默认不把 STDOUT/STDERR 放进 JSON，需要时加 `--include-output`。
 
 本地超时或中断后，可用已记录的 file set/job ID 恢复收集而不重提作业：
 
@@ -155,7 +160,7 @@ viya-cli reports preview --id <report-id> --format png --out ./preview/dashboard
 
 `create` 以 `resultNameConflict=abort` 从批准模板派生新报表，并在同一个报表操作请求中用 `changeData` 把声明的原始源替换为新源，目标目录不会先暴露仍绑定旧源的副本。随后读回报表元数据和结构化内容，逐项核对实际 report ID、名称、文件夹、CAS server/library/table 和参数值。表名只出现在标题、同名异库、残留模板源或返回错误 report ID 都不算 verified。报表已创建但绑定未核验时返回 `partial`、report ID 和恢复说明，绝不报告“已验证可用”。
 
-从零创建只支持批准的汇总表和 `barChart`、`pieChart`、`listTable` 对象；其他类型明确返回能力边界。`reports preview` 支持 PNG/PDF 和可选对象标签。筛选不支持时直接失败，不会悄悄回退到整份报表或无过滤导出。同源异步导出会返回 `pending` 和作业位置且不写文件；只有有界下载到预期媒体类型后才可能视为完成。VA dashboard 是运营/QC 产物，与 SAS ODS 生成的正式 TLF 分开。
+从零创建只支持批准的汇总表和 `barChart`、`pieChart`、`listTable` 对象；其他类型明确返回能力边界。`reports preview` 支持 PNG/PDF 和可选对象标签。筛选不支持时直接失败，不会悄悄回退到整份报表或无过滤导出。同源异步导出会返回 `pending` 和作业位置且不写文件；只有 PNG 结构完整并完成有界下载后才可能视为渲染成功；持久化 metadata/content 无法核验时保持 unverified。VA dashboard 是运营/QC 产物，与 SAS ODS 生成的正式 TLF 分开。
 
 ## Skill
 

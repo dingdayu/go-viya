@@ -79,7 +79,9 @@ YAML, and do not replace or redeploy a request during `jobs execute`.
 
 Default QC is `errors`; `--qc warnings`/`--fail-on-warning` adds warnings;
 `--qc strict` requires complete log evidence and a reported `jobConditionCode`;
-`--qc off` disables gating but never reports a pass. Typed `type:error` and
+`--qc off` disables gating but never reports a pass. Remote warnings (SYSCC=1
+or a Compute warning state) follow the same gate: `errors` reports them without
+failing, while `warnings` and `strict` fail. Typed `type:error` and
 `type:warning` lines are diagnosed even without a text prefix. An absent or
 null `jobConditionCode`/`returnCode` is unknown, not zero. A completed job is not
 a pass.
@@ -94,7 +96,8 @@ raw log/listing or STDOUT/STDERR text; use `--print-log` for text output.
 - Missing logs are not written as empty complete logs.
 - Hashes verify content; do not claim tamper-proof audit or regulatory release.
 - Batch keeps the file set on timeout/unknown state and until expected files are
-  collected.
+  collected. Collection honors `--timeout`; HTML, truncated, or invalid
+  RTF/PDF responses are never marked collected.
 - Local timeout/cancel does not prove remote stop.
 
 ## Studio and reports

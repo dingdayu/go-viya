@@ -17,7 +17,7 @@ Prefer an installed, versioned binary. Do not return to a source checkout to run
 
 ```bash
 viya-cli --version
-viya-cli auth status          # side-effect-free endpoint/profile/auth check
+viya-cli auth status --profile clinical  # side-effect-free endpoint/profile/auth check
 viya-cli compute contexts     # read-only context discovery
 viya-cli --help
 ```
@@ -66,13 +66,14 @@ group; never mix a profile token with another endpoint:
 
 ```bash
 viya-cli auth status --profile clinical --check
-viya-cli auth status --sas-config-dir /managed/sas
+viya-cli auth status --profile clinical --sas-config-dir /managed/sas
 ```
 
 CI should inject `VIYA_ACCESS_TOKEN` or client credentials from a managed secret
 store. Password grant is deployment-dependent; do not assume it is enabled.
 Enterprise TLS uses `--ca-cert`; TLS verification is never disabled, and the CA
 applies to both SAS Logon token requests and Viya API calls. `auth status`
+validates the URL, CA, and credential group locally without networking, then
 separates `configParseable`, `ready`, and `remoteVerified`; missing endpoint or
 credentials is not ready and exits non-zero. `--check` uses
 `/identities/users/@currentUser`, not the first directory user.
@@ -100,7 +101,9 @@ The run result separates execution from QC:
 Default QC is `errors`: a completed Compute job whose log contains `ERROR`
 fails. `--qc warnings` (or legacy `--fail-on-warning`) also fails on warnings;
 `--qc strict` additionally requires complete log evidence and a reported
-`jobConditionCode`; `--qc off` records diagnostics without gating. Typed
+`jobConditionCode`; `--qc off` records diagnostics without gating. Remote
+warnings (SYSCC=1 or a Compute warning state) follow the same gate: `errors`
+reports them without failing, while `warnings` and `strict` fail. Typed
 `type:error`/`type:warning` lines are diagnosed even without a text prefix.
 Missing or null `jobConditionCode`/`returnCode` is unknown, not zero.
 
@@ -139,7 +142,8 @@ viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
 The result separately reports SAS execution (`status`) and `deliverables`
 (`collected`, `missing`, `unreadable`, `incomplete`, or `unsupported`). The file
 set is kept until expected files are collected; incomplete collection keeps it
-for investigation. `--expect-file` requires `--artifact-dir`. ODS generation
+for investigation. Collection honors `--timeout` and rejects HTML, truncated, or
+invalid RTF/PDF responses. `--expect-file` requires `--artifact-dir`. ODS generation
 belongs in the SAS program. Do not assume a remote file appears in the Viya Files
 Service automatically.
 

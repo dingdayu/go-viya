@@ -170,7 +170,7 @@ versioned binary.
 ```bash
 # Use a versioned release asset (or go install from examples/viya-cli)
 viya-cli --version
-viya-cli auth status                   # side-effect-free profile/auth check
+viya-cli auth status --profile clinical # side-effect-free profile/auth check
 viya-cli compute contexts               # read-only context discovery
 
 # Run SAS with a QC gate and evidence bundle

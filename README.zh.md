@@ -156,7 +156,7 @@ if err != nil {
 ```bash
 # 使用带版本号的发布包（或在 examples/viya-cli 下 go install）
 viya-cli --version
-viya-cli auth status                   # 无副作用的 profile/认证检查
+viya-cli auth status --profile clinical # 无副作用的 profile/认证检查
 viya-cli compute contexts               # 只读 context 发现
 
 # 带 QC 门禁和证据包运行 SAS

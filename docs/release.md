@@ -140,18 +140,51 @@ deprecation window are in [`docs/compatibility.md`](compatibility.md).
 - To withdraw a release, add `retract vX.Y.Z` to `go.mod` and publish a new patch.
   Deleting a tag does not withdraw a version the module proxy already cached.
 
+## Independent SDK and CLI tags
+
+The SDK and the CLI have separate release histories and tags:
+
+- SDK: `vX.Y.Z` for `github.com/dingdayu/go-viya`;
+- CLI: `viya-cli-vX.Y.Z` for `examples/viya-cli`.
+
+The SDK compatibility jobs must select only SDK tags (`v[0-9]*`). They must never
+compare against a `viya-cli-v*` tag. Release Please remains the SDK tag publisher;
+the CLI workflow only reacts to `viya-cli-v*` and must not create or move either
+tag.
+
 ## CLI Release Artifacts
 
 `examples/viya-cli` has a separate artifact workflow
 (`.github/workflows/cli-release.yml`) that builds a versioned binary archive and
-SHA-256 checksum, then smoke-tests `--version`. It uploads workflow artifacts and
-does not publish a GitHub Release, Homebrew tap, or registry. Go module tags
-remain the library release mechanism.
+SHA-256 checksum, then verifies version, commit, platform, and unpacked skill
+installation outside the checkout. It uploads workflow artifacts and does not
+publish a GitHub Release, Homebrew tap, or registry. Go module tags remain the
+library release mechanism.
 
-`examples/viya-cli/scripts/package-cli.sh` supports `MODE=workspace` (development
-and CI smoke test, using the local module replace) and `MODE=module` (release
-gate, no checkout or local replace). `MODE=module` requires the matching
-`github.com/dingdayu/go-viya` version to be published first.
+The v1 CLI artifact is `linux/amd64`; its archive is
+`viya-cli_<version>_linux_amd64.tar.gz` with the matching
+`.tar.gz.sha256` file. The archive contains the binary, `README.md`,
+`README.zh.md`, and `LICENSE`. Verify the checksum before extraction.
+
+`examples/viya-cli/scripts/package-cli.sh` supports:
+
+- `MODE=workspace` — development and CI smoke test, using the local replace.
+- `MODE=candidate SDK_DIR=<sdk-checkout>` — build a copied CLI module against
+  an unpublished candidate SDK through a Go workspace and a temporary workspace
+  replace. The copied CLI module has no local checkout replace.
+- `MODE=module SDK_VERSION=<published SDK tag>` — the CLI release gate, with no
+  checkout or local replace. The version must already be published.
+
+`gorelease -base=v1.0.0` currently suggests SDK `v1.1.0`; use that as the first
+CLI SDK lock.
+
+Before creating a CLI tag:
+
+1. Run the full candidate build and archive verification.
+2. Publish the matching SDK tag (`v1.1.0`).
+3. Set `SDK_VERSION` and `examples/viya-cli/go.mod` to that same published tag.
+4. Create `viya-cli-vX.Y.Z` only after the SDK is available from the module
+   proxy.
 
 ## When to Reintroduce GoReleaser
 

@@ -22,8 +22,8 @@ replace SAS Studio as the flow editor or Viya Job Execution as the scheduler.
 Use a versioned release asset and verify its checksum:
 
 ```bash
-tar -xzf viya-cli_v0.10.0_linux_amd64.tar.gz
-sha256sum -c viya-cli_v0.10.0_linux_amd64.tar.gz.sha256
+sha256sum -c viya-cli_v1.0.0_linux_amd64.tar.gz.sha256
+tar -xzf viya-cli_v1.0.0_linux_amd64.tar.gz
 ./viya-cli --version
 ```
 
@@ -34,10 +34,17 @@ cd examples/viya-cli
 go install .
 ```
 
-Release artifacts are built by `scripts/package-cli.sh`. `MODE=module` builds
-without the local `replace` and is the release gate once the matching SDK
-version is published; `MODE=workspace` is the development and CI smoke-test
-path. The workflow uploads artifacts and does not publish a GitHub Release.
+The v1 CI artifact is `linux/amd64`. Download the `.tar.gz` and its
+`.sha256` from the same release or workflow artifact, verify the checksum before
+extraction, and keep the archive's bundled `README.md`, `README.zh.md`, and
+`LICENSE` with the binary. Other platforms are source builds with `GOOS`/`GOARCH`.
+
+Release artifacts are built by `scripts/package-cli.sh`.
+`MODE=candidate SDK_DIR=../..` validates the CLI against the unpublished
+candidate SDK through a Go workspace; `MODE=module SDK_VERSION=v1.1.0` is the release gate and requires
+that matching SDK tag to be published; `MODE=workspace` is the development path.
+SDK tags are `vX.Y.Z`; CLI tags are `viya-cli-vX.Y.Z`. The workflow uploads
+artifacts and does not publish a GitHub Release.
 
 ## Authentication and environment
 
@@ -53,13 +60,14 @@ The CLI reads the official `~/.sas` cache read-only and never refreshes, repairs
 or logs out the cache. It does not claim SSO or automatic refresh.
 
 ```bash
-viya-cli auth status --check              # one read-only current-user request
-viya-cli auth status --sas-config-dir /managed/sas -o json
+viya-cli auth status --profile clinical --check  # one read-only current-user request
+viya-cli auth status --profile clinical --sas-config-dir /managed/sas -o json
 viya-cli --ca-cert /etc/pki/enterprise-ca.pem run --file program.sas
 ```
 
-`auth status` reports `configParseable`, `ready`, and `remoteVerified`
-separately. A missing endpoint or credential set is parseable but not ready and
+`auth status` validates the endpoint URL, CA bundle, and credential group
+locally without making a network request. It reports `configParseable`, `ready`,
+and `remoteVerified` separately. A missing endpoint or credential set is parseable but not ready and
 returns a non-zero authentication exit. `--check` calls the documented
 `/identities/users/@currentUser` resource; it does not treat the first directory
 user as the caller and does not require a directory listing permission. `ok` is
@@ -127,7 +135,9 @@ with `--print-log`).
 
 Default QC is `errors`: a Compute job that reports `completed` but whose log has
 a SAS `ERROR` fails. `--qc warnings` (or the legacy `--fail-on-warning`) also
-fails on warnings. `--qc strict` requires complete log evidence and a reported
+fails on warnings. Remote warnings (SYSCC=1 or a Compute warning state) follow
+the same gate: `errors` reports them without failing, while `warnings` and
+`strict` fail. `--qc strict` requires complete log evidence and a reported
 `jobConditionCode`; an absent SYSCC is unknown, not zero. `--qc off` records
 diagnostics without gating.
 
@@ -162,8 +172,10 @@ separate SAS execution (`status`) from `deliverables` (`collected`, `missing`,
 still use it, after a timeout or unknown state, and until expected files are
 collected. A completed job with missing output is not a deliverable success.
 `--expect-file` requires `--artifact-dir` and duplicate names are rejected before
-submission. `batch run` does not include STDOUT/STDERR in JSON unless
-`--include-output` is passed.
+submission. Collection honors `--timeout`, streams with a local byte bound, and
+rejects HTML error pages, truncated responses, and invalid RTF/PDF signatures;
+such failures keep the file set and recovery IDs. `batch run` does not include
+STDOUT/STDERR in JSON unless `--include-output` is passed.
 
 To recover a collection after a local timeout or interruption without
 resubmitting, use the file set and job IDs already recorded:
@@ -260,8 +272,9 @@ the verified capability boundary. `reports preview` supports PNG/PDF and an
 optional object label. Unsupported filters and failed renders fail; there is no
 silent fallback to an unfiltered or whole-report export. A same-origin
 asynchronous export is reported as `pending` with the job location and no file;
-the CLI does not claim the dashboard is accepted until a bounded download of the
-expected media type succeeds.
+a PNG signature without a complete image structure is not rendered. The CLI does
+not claim the dashboard is accepted until a bounded download of the expected
+media type succeeds and the persisted metadata/content can be verified.
 
 A dashboard is an operational/QC product. It is separate from formal ODS TLF
 files.

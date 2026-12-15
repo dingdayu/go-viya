@@ -40,11 +40,11 @@ Endpoint and authentication are resolved as one group. The CLI refuses:
 - ambiguous profiles selected by map order;
 - mixing an explicit endpoint with a lower-priority cached profile.
 
-Use `viya-cli auth status` for a side-effect-free summary:
+Use `viya-cli auth status --profile clinical` for a side-effect-free summary:
 `configParseable`, `ready`, `remoteVerified`, `--profile`, endpoint source, auth
 method, token presence/expiry, selected Compute context, and profile warnings.
 A missing endpoint or credentials is parseable but not ready and returns a
-non-zero authentication exit. Add `--check` for one read-only
+non-zero authentication exit. Add `--profile clinical --check` for one read-only
 `/identities/users/@currentUser` request; it does not assume the first directory
 user is the caller and does not require directory listing permission. Never print
 the token value.
