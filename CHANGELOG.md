@@ -61,11 +61,10 @@ This project follows [Semantic Versioning](https://semver.org/).
 * add file, caslib, group, and project lookups ([#73](https://github.com/dingdayu/go-viya/issues/73)) ([41baa84](https://github.com/dingdayu/go-viya/commit/41baa84eca2aefd2adfa1a8286385dc1bf116253))
 * add identity group listing ([#72](https://github.com/dingdayu/go-viya/issues/72)) ([71a03b9](https://github.com/dingdayu/go-viya/commit/71a03b9a90d4f5667958effceef1782cee0a3f5d))
 * add Identity, Files, and JobExecution facades ([#76](https://github.com/dingdayu/go-viya/issues/76)) ([c427de9](https://github.com/dingdayu/go-viya/commit/c427de94f4bee159cfbcaccfacdf88f60e84b2c0))
-* add reports commands and modernize viya-cli ([#78](https://github.com/dingdayu/go-viya/issues/78)) ([8089b9a](https://github.com/dingdayu/go-viya/commit/8089b9a696f7cb5ed0f8371d6cde476f78f305ff))
 * allow a custom HTTP client ([#67](https://github.com/dingdayu/go-viya/issues/67)) ([13cc040](https://github.com/dingdayu/go-viya/commit/13cc0409a37be0de75cf60345d47f015eef73a49))
 * allow a token provider tracer ([#69](https://github.com/dingdayu/go-viya/issues/69)) ([dcbdfd4](https://github.com/dingdayu/go-viya/commit/dcbdfd4d0a7cd5564119360abcb34708ae2b4afc))
 * **compute:** expose count presence in output pages ([926f9aa](https://github.com/dingdayu/go-viya/commit/926f9aa628d566ecac79ebaa4d175e3b60df67bc))
-* **viya-cli:** add clinical SAS execution, flow, and dashboard workflows ([#83](https://github.com/dingdayu/go-viya/issues/83)) ([22c3fad](https://github.com/dingdayu/go-viya/commit/22c3fad16ee0128b9d5c4dabd76a07bbe2968970))
+* add Compute output paging, Job Execution helpers, Studio code export, and Visual Analytics report operations ([#83](https://github.com/dingdayu/go-viya/issues/83)) ([22c3fad](https://github.com/dingdayu/go-viya/commit/22c3fad16ee0128b9d5c4dabd76a07bbe2968970))
 * **viya:** add current identity and folder lookups ([241ab75](https://github.com/dingdayu/go-viya/commit/241ab75e0433bde3eac9a6a9000e9fd2be3ca0f8))
 * **viya:** stream bounded batch file downloads ([354b12a](https://github.com/dingdayu/go-viya/commit/354b12a7f0a460366697341270c27a4c214cde49))
 * **viya:** support custom HTTP client for token requests ([fab5ac6](https://github.com/dingdayu/go-viya/commit/fab5ac639ca496ebb6465e1428c349d593f352c2))
@@ -74,7 +73,6 @@ This project follows [Semantic Versioning](https://semver.org/).
 ### Bug Fixes
 
 * **batch:** reject partial full-file downloads ([2ab0303](https://github.com/dingdayu/go-viya/commit/2ab03038c1c0d0e1fc82948df16f8da57c5ad47c))
-* **release:** scope CLI exclusion to its former directory ([154ae68](https://github.com/dingdayu/go-viya/commit/154ae682517e952f1df6e90644115394a1756ab4))
 * **viya:** align Visual Analytics report contracts ([a995e03](https://github.com/dingdayu/go-viya/commit/a995e0360577b9593f087e5c439cd915184ef889))
 * **viya:** preserve compute and batch status presence ([bcd669a](https://github.com/dingdayu/go-viya/commit/bcd669aa16f3b4dbca348800124efbe6545afbc2))
 * **viya:** reject incomplete PNG exports ([7a06584](https://github.com/dingdayu/go-viya/commit/7a06584051c01f00fe2343d341fd7bb23f0d5603))
@@ -87,10 +85,11 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Miscellaneous Chores
 
-* **ci:** gate CLI releases on the published SDK ([6697768](https://github.com/dingdayu/go-viya/commit/6697768ee1336526789c8d9af52c0d60709c167e))
-* **ci:** verify packaged CLI outside the checkout ([fa4b76d](https://github.com/dingdayu/go-viya/commit/fa4b76d2626bbfc88a56880d0809dc8953c84bef))
 * **deps:** bump the go-dependencies group with 2 updates ([#82](https://github.com/dingdayu/go-viya/issues/82)) ([d4666e8](https://github.com/dingdayu/go-viya/commit/d4666e8cb3721c63115bde278d94fd612b927927))
-* move Viya CLI to its standalone repository ([879f1e4](https://github.com/dingdayu/go-viya/commit/879f1e4d72b5044dd78a0b420f77a326c63eeeab))
+
+### CLI migration
+
+* Viya CLI moved to [dingdayu/viya-cli](https://github.com/dingdayu/viya-cli). Its commands, examples, embedded Skill, and binary releases are maintained there. This SDK release provides the Go module required by the standalone CLI.
 
 ## [1.0.0](https://github.com/dingdayu/go-viya/compare/v0.10.0...v1.0.0) (2026-12-11)
 
