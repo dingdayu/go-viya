@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"sync"
 	"time"
@@ -57,6 +58,7 @@ type tokenProviderOptions struct {
 	clientID       string
 	clientSecret   string
 	tracerProvider trace.TracerProvider
+	httpClient     *http.Client
 }
 
 // TokenProviderOption configures token providers that use SAS Logon OAuth2 clients.
@@ -94,6 +96,18 @@ func WithTokenTracerProvider(provider trace.TracerProvider) TokenProviderOption 
 	}
 }
 
+// WithTokenHTTPClient sets the HTTP client used by SAS Logon token requests.
+//
+// Use it when the token endpoint requires the same enterprise CA bundle,
+// proxy, or transport settings as the Viya API client. The client is passed to
+// golang.org/x/oauth2 through the request context; TLS verification is never
+// disabled by this option.
+func WithTokenHTTPClient(client *http.Client) TokenProviderOption {
+	return func(o *tokenProviderOptions) {
+		o.httpClient = client
+	}
+}
+
 // ClientCredentialsTokenProvider provides bearer tokens using the OAuth2 client credentials flow.
 //
 // It is also used as the shared credential holder by Password/AuthCode providers.
@@ -101,11 +115,21 @@ type ClientCredentialsTokenProvider struct {
 	baseURL      *url.URL
 	clientID     string
 	clientSecret string
+	httpClient   *http.Client
 
 	mu      sync.Mutex
 	token   *oauth2.Token
 	refresh singleflight.Group
 	tracer  trace.Tracer
+}
+
+// tokenContext attaches the provider's HTTP client so golang.org/x/oauth2 uses
+// it for the token request.
+func (p *ClientCredentialsTokenProvider) tokenContext(ctx context.Context) context.Context {
+	if p == nil || p.httpClient == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, oauth2.HTTPClient, p.httpClient)
 }
 
 func (p *ClientCredentialsTokenProvider) tokenURL() string {
@@ -124,7 +148,7 @@ func (p *ClientCredentialsTokenProvider) Token(ctx context.Context) (string, err
 			TokenURL:     p.tokenURL(),
 			AuthStyle:    oauth2.AuthStyleAutoDetect,
 		}
-		return oauthCfg.Token(ctx)
+		return oauthCfg.Token(p.tokenContext(ctx))
 	})
 	return p.tokenResult(span, "ClientCredentialsTokenProvider.Token", tok, cached, err)
 }
@@ -241,9 +265,9 @@ func (p *PasswordTokenProvider) Token(ctx context.Context) (string, error) {
 			},
 		}
 		if current == nil {
-			return conf.PasswordCredentialsToken(ctx, p.username, p.password)
+			return conf.PasswordCredentialsToken(p.tokenContext(ctx), p.username, p.password)
 		}
-		return conf.TokenSource(ctx, current).Token()
+		return conf.TokenSource(p.tokenContext(ctx), current).Token()
 	})
 	return p.tokenResult(span, "PasswordTokenProvider.Token", tok, cached, err)
 }
@@ -269,9 +293,9 @@ func (p *AuthCodeTokenProvider) Token(ctx context.Context) (string, error) {
 			},
 		}
 		if current == nil {
-			return conf.Exchange(ctx, p.code)
+			return conf.Exchange(p.tokenContext(ctx), p.code)
 		}
-		return conf.TokenSource(ctx, current).Token()
+		return conf.TokenSource(p.tokenContext(ctx), current).Token()
 	})
 	return p.tokenResult(span, "AuthCodeTokenProvider.Token", tok, cached, err)
 }
@@ -301,6 +325,7 @@ func newCredentialBase(options tokenProviderOptions, requireSecret bool) (*Clien
 		clientID:     clientID,
 		clientSecret: clientSecret,
 		tracer:       tokenTracer,
+		httpClient:   options.httpClient,
 	}, nil
 }
 
