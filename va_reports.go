@@ -234,7 +234,7 @@ func (c *Client) ExportVAReportPNG(ctx context.Context, reportID string, opts VA
 	if err != nil {
 		return nil, contentType, fmt.Errorf("read report image: %w", err)
 	}
-	if !bytes.HasPrefix(content, []byte("\x89PNG\r\n\x1a\n")) {
+	if !validPNG(content) {
 		return nil, contentType, fmt.Errorf("report export is not a complete PNG image")
 	}
 	return content, contentType, nil
@@ -297,6 +297,19 @@ func (c *Client) vaExportPendingError(location string) error {
 		jobID = segments[len(segments)-1]
 	}
 	return &VAReportExportPendingError{Location: resolved.String(), JobID: jobID}
+}
+
+// validPNG requires the PNG signature plus an IHDR chunk and an IEND chunk.
+// A bare signature is not a rendered image.
+func validPNG(content []byte) bool {
+	signature := []byte("\x89PNG\r\n\x1a\n")
+	if len(content) < 45 || !bytes.HasPrefix(content, signature) {
+		return false
+	}
+	if string(content[12:16]) != "IHDR" {
+		return false
+	}
+	return bytes.Contains(content[33:], []byte("IEND"))
 }
 
 func readAllLimited(r io.Reader) ([]byte, error) {

@@ -1,7 +1,6 @@
 package viya
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -76,7 +75,7 @@ func TestExportVAReportPNGValidatesMediaTypeAndScope(t *testing.T) {
 			t.Fatalf("size = %q, want %q", got, want)
 		}
 		w.Header().Set("Content-Type", "image/png")
-		_, _ = w.Write(append([]byte("\x89PNG\r\n\x1a\n"), []byte("png-bytes")...))
+		_, _ = w.Write(minimalPNG())
 	}))
 	defer server.Close()
 	u, _ := url.Parse(server.URL)
@@ -85,8 +84,35 @@ func TestExportVAReportPNGValidatesMediaTypeAndScope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExportVAReportPNG() error = %v", err)
 	}
-	if !bytes.HasPrefix(content, []byte("\x89PNG\r\n\x1a\n")) || mediaType != "image/png" {
+	if !validPNG(content) || mediaType != "image/png" {
 		t.Fatalf("content=%q mediaType=%q", content, mediaType)
+	}
+}
+
+func minimalPNG() []byte {
+	// Signature + a minimal IHDR chunk + an IEND chunk. The CRCs are not
+	// relevant to the transport-level completeness check.
+	content := []byte("\x89PNG\r\n\x1a\n")
+	content = append(content, 0, 0, 0, 13)
+	content = append(content, []byte("IHDR")...)
+	content = append(content, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0)
+	content = append(content, 0, 0, 0, 0)
+	content = append(content, 0, 0, 0, 0)
+	content = append(content, []byte("IEND")...)
+	content = append(content, 0, 0, 0, 0)
+	return content
+}
+
+func TestExportVAReportPNGRejectsSignatureOnly(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n"))
+	}))
+	defer server.Close()
+	u, _ := url.Parse(server.URL)
+	client := NewClient(t.Context(), WithBaseURL(u))
+	if _, _, err := client.ExportVAReportPNG(t.Context(), "r-1", VAReportImageOptions{}); err == nil {
+		t.Fatal("ExportVAReportPNG() accepted a signature-only PNG")
 	}
 }
 
