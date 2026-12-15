@@ -193,7 +193,9 @@ output, or an interrupted collection: it only reads the file set identified by
 			if artifact != nil {
 				result.ArtifactDir = artifact.Dir
 			}
-			result.Deliverables = collectBatchDeliverables(context.WithoutCancel(ctx), client, fileSetID, jobID, result.ArtifactDir, expectFiles)
+			collectCtx, cancelCollect := context.WithTimeout(ctx, batchCollectionTimeout(cfg))
+			result.Deliverables = collectBatchDeliverables(collectCtx, client, fileSetID, jobID, result.ArtifactDir, expectFiles)
+			cancelCollect()
 			result.OK = result.Deliverables.complete()
 			if !result.OK {
 				result.ErrorCode = "deliverables.incomplete"
@@ -529,7 +531,7 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 			result.Error = fmt.Sprintf("batch job finished with state %q", finalJob.State)
 		}
 	}
-	deliverableCtx, cancelDeliverables := context.WithTimeout(context.Background(), 2*time.Minute)
+	deliverableCtx, cancelDeliverables := batchRecoveryContext(parent, batchCollectionTimeout(cfg))
 	result.Deliverables = collectBatchDeliverables(deliverableCtx, client, fileSet.ID, job.ID, runOpts.artifactDir, runOpts.expectFiles)
 	cancelDeliverables()
 	if result.Deliverables.Expected > 0 && !result.Deliverables.complete() {
@@ -703,6 +705,23 @@ func submitBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, ru
 		}
 	}
 	return writeBatchResult(ioStreams.stdout, cfg.Output, result)
+}
+
+func batchRecoveryContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	base := context.WithoutCancel(parent)
+	ctx, cancel := context.WithTimeout(base, timeout)
+	stop := context.AfterFunc(parent, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+func batchCollectionTimeout(cfg cliConfig) time.Duration {
+	if cfg.Timeout > 0 {
+		return cfg.Timeout
+	}
+	return 2 * time.Minute
 }
 
 func batchProgramName(runOpts batchRunOptions) string {

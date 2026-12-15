@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"hash"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,24 +79,26 @@ func collectBatchDeliverables(ctx context.Context, client *viya.Client, fileSetI
 			bundle.Status = deliverableIncomplete
 			continue
 		}
-		content, err := client.DownloadBatchFile(ctx, fileSetID, name)
+		target, err := resolveWithinRoot(artifactDir, filepath.Join("files", name))
 		if err != nil {
-			if viya.IsNotFound(err) {
-				entry.Status = deliverableMissing
-				entry.Error = "file is not present in the Batch file set"
-			} else {
-				entry.Status = deliverableUnreadable
-				entry.Error = err.Error()
-			}
+			entry.Status = deliverableUnreadable
+			entry.Error = err.Error()
 			bundle.Files = append(bundle.Files, entry)
 			bundle.Missing++
 			bundle.Status = deliverableIncomplete
 			continue
 		}
-		target, err := resolveWithinRoot(artifactDir, filepath.Join("files", name))
-		if err != nil {
+		if info, statErr := os.Stat(target); statErr == nil {
 			entry.Status = deliverableUnreadable
-			entry.Error = err.Error()
+			entry.Error = fmt.Sprintf("refusing to overwrite existing file %s", target)
+			_ = info
+			bundle.Files = append(bundle.Files, entry)
+			bundle.Missing++
+			bundle.Status = deliverableIncomplete
+			continue
+		} else if !os.IsNotExist(statErr) {
+			entry.Status = deliverableUnreadable
+			entry.Error = statErr.Error()
 			bundle.Files = append(bundle.Files, entry)
 			bundle.Missing++
 			bundle.Status = deliverableIncomplete
@@ -106,9 +112,36 @@ func collectBatchDeliverables(ctx context.Context, client *viya.Client, fileSetI
 			bundle.Status = deliverableIncomplete
 			continue
 		}
-		if err := writeFileExclusive(target, content, 0o600); err != nil {
+		temp, err := os.CreateTemp(filepath.Dir(target), ".download-*")
+		if err != nil {
 			entry.Status = deliverableUnreadable
 			entry.Error = err.Error()
+			bundle.Files = append(bundle.Files, entry)
+			bundle.Missing++
+			bundle.Status = deliverableIncomplete
+			continue
+		}
+		sink := &deliverableSink{file: temp, hasher: sha256.New()}
+		download, downloadErr := client.DownloadBatchFileToLimited(ctx, fileSetID, name, sink, maxBatchDeliverableBytes)
+		closeErr := temp.Close()
+		if downloadErr == nil {
+			downloadErr = closeErr
+		}
+		if downloadErr == nil {
+			downloadErr = validateBatchDeliverable(name, download.ContentType, sink.prefix, sink.tail, sink.size)
+		}
+		if downloadErr == nil {
+			downloadErr = os.Rename(temp.Name(), target)
+		}
+		if downloadErr != nil {
+			_ = os.Remove(temp.Name())
+			if viya.IsNotFound(downloadErr) {
+				entry.Status = deliverableMissing
+				entry.Error = "file is not present in the Batch file set"
+			} else {
+				entry.Status = deliverableUnreadable
+				entry.Error = downloadErr.Error()
+			}
 			bundle.Files = append(bundle.Files, entry)
 			bundle.Missing++
 			bundle.Status = deliverableIncomplete
@@ -117,8 +150,8 @@ func collectBatchDeliverables(ctx context.Context, client *viya.Client, fileSetI
 		relative, _ := filepath.Rel(artifactDir, target)
 		entry.Status = deliverableCollected
 		entry.Path = filepath.ToSlash(relative)
-		entry.Size = len(content)
-		entry.SHA256 = sha256HexBytes(content)
+		entry.Size = int(sink.size)
+		entry.SHA256 = hex.EncodeToString(sink.hasher.Sum(nil))
 		bundle.Files = append(bundle.Files, entry)
 		bundle.Collected++
 	}
@@ -127,6 +160,74 @@ func collectBatchDeliverables(ctx context.Context, client *viya.Client, fileSetI
 		bundle.Status = deliverableIncomplete
 	}
 	return bundle
+}
+
+const maxBatchDeliverableBytes = 128 << 20
+
+// deliverableSink writes a downloaded file while retaining a bounded prefix
+// and tail for format validation and a SHA-256 of the complete content.
+type deliverableSink struct {
+	file   *os.File
+	hasher hash.Hash
+	size   int64
+	prefix []byte
+	tail   []byte
+}
+
+func (s *deliverableSink) Write(p []byte) (int, error) {
+	if s.size+int64(len(p)) > maxBatchDeliverableBytes {
+		return 0, fmt.Errorf("downloaded file exceeds the %d byte local limit", maxBatchDeliverableBytes)
+	}
+	if len(s.prefix) < 1024 {
+		need := 1024 - len(s.prefix)
+		if need > len(p) {
+			need = len(p)
+		}
+		s.prefix = append(s.prefix, p[:need]...)
+	}
+	s.tail = append(s.tail, p...)
+	if len(s.tail) > 4096 {
+		s.tail = s.tail[len(s.tail)-4096:]
+	}
+	n, err := s.file.Write(p)
+	if n > 0 {
+		_, _ = s.hasher.Write(p[:n])
+		s.size += int64(n)
+	}
+	return n, err
+}
+
+func validateBatchDeliverable(name, contentType string, prefix, tail []byte, size int64) error {
+	lowerType := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	trimmedPrefix := bytes.TrimSpace(prefix)
+	lowerPrefix := strings.ToLower(string(trimmedPrefix))
+	if lowerType == "text/html" || strings.HasPrefix(lowerPrefix, "<!doctype html") || strings.HasPrefix(lowerPrefix, "<html") {
+		return fmt.Errorf("downloaded content is an HTML page, not the expected file")
+	}
+	if size <= 0 {
+		return fmt.Errorf("downloaded file is empty")
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".rtf":
+		if !bytes.HasPrefix(trimmedPrefix, []byte("{")) || !bytes.Contains(prefix[:minInt(len(prefix), 1024)], []byte("\\rtf")) {
+			return fmt.Errorf("downloaded file is not a complete RTF document")
+		}
+		if !bytes.HasSuffix(bytes.TrimSpace(tail), []byte("}")) {
+			return fmt.Errorf("downloaded RTF document is truncated")
+		}
+	case ".pdf":
+		if !bytes.HasPrefix(trimmedPrefix, []byte("%PDF-")) || !bytes.Contains(tail, []byte("startxref")) || !bytes.Contains(tail, []byte("%%EOF")) {
+			return fmt.Errorf("downloaded file is not a complete PDF document")
+		}
+	}
+	return nil
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func validateDeliverableName(name string) error {

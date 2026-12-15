@@ -31,7 +31,7 @@ func TestBatchCollectsExpectedFileWithHash(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/batch/fileSets/fs-1/files/output/tlf.rtf":
 			downloaded = true
 			w.Header().Set("Content-Type", "application/octet-stream")
-			_, _ = w.Write([]byte("synthetic TLF"))
+			_, _ = w.Write([]byte("{\\rtf1\\ansi synthetic TLF}"))
 		case r.Method == http.MethodDelete && r.URL.Path == "/batch/fileSets/fs-1":
 			deleted = true
 			w.WriteHeader(http.StatusNoContent)
@@ -66,7 +66,7 @@ func TestBatchCollectsExpectedFileWithHash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read collected file: %v", err)
 	}
-	if string(content) != "synthetic TLF" {
+	if string(content) != "{\\rtf1\\ansi synthetic TLF}" {
 		t.Fatalf("collected content = %q", content)
 	}
 	if _, err := os.Stat(filepath.Join(artifactDir, "manifest.json")); err != nil {
