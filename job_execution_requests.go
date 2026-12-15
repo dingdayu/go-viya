@@ -3,6 +3,7 @@ package viya
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -77,8 +78,8 @@ func (c *Client) WaitJobExecutionJob(ctx context.Context, jobID string, interval
 			return c.GetJobExecutionJob(ctx, jobID)
 		},
 		func(job JobExecutionJob) bool {
-			switch job.State {
-			case "completed", "failed", "canceled", "timedOut":
+			switch strings.ToLower(strings.TrimSpace(job.State)) {
+			case "completed", "failed", "error", "canceled", "cancelled", "timedout", "timed_out":
 				return true
 			default:
 				return false

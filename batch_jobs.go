@@ -1,7 +1,9 @@
 package viya
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -30,6 +32,30 @@ type BatchJob struct {
 	ReturnCode    int    `json:"returnCode"`
 	Version       int    `json:"version"`
 	Links         []Link `json:"links"`
+	// ReturnCodeKnown reports whether returnCode was present in the response
+	// as a JSON number. A missing member and an explicit null both leave it
+	// false, so a completed job with no reported return code is not treated as
+	// return code 0.
+	ReturnCodeKnown bool `json:"-"`
+}
+
+// UnmarshalJSON records whether returnCode was actually supplied.
+func (j *BatchJob) UnmarshalJSON(data []byte) error {
+	type batchJobAlias BatchJob
+	var alias batchJobAlias
+	if err := json.Unmarshal(data, &alias); err != nil {
+		return err
+	}
+	*j = BatchJob(alias)
+	var probe struct {
+		ReturnCode json.RawMessage `json:"returnCode"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return err
+	}
+	raw := bytes.TrimSpace(probe.ReturnCode)
+	j.ReturnCodeKnown = len(raw) > 0 && !bytes.Equal(raw, []byte("null"))
+	return nil
 }
 
 // BatchJobsResponse is a collection of SAS Viya Batch jobs.
@@ -192,9 +218,11 @@ func (c *Client) CancelBatchJob(ctx context.Context, jobID string) (err error) {
 	return err
 }
 
-// WaitBatchJobCompleted polls a SAS Viya Batch job until it reaches a terminal state.
+// WaitBatchJobCompleted polls a SAS Viya Batch job until it reaches a terminal
+// state.
 //
-// It returns the final job details when the job state is "completed" or "failed".
+// Terminal states include completed, failed, error, canceled, and timed-out
+// variants. It returns the final job details when the job reaches one of them.
 // The wait stops early when ctx is canceled or GetBatchJobInfo returns an error.
 // In that case, the returned BatchJob contains the most recent job details, if any.
 //
@@ -215,7 +243,12 @@ func (c *Client) WaitBatchJobCompleted(ctx context.Context, jobID string, interv
 			return c.GetBatchJobInfo(ctx, jobID)
 		},
 		func(job BatchJob) bool {
-			return job.State == "completed" || job.State == "failed"
+			switch strings.ToLower(strings.TrimSpace(job.State)) {
+			case "completed", "failed", "error", "canceled", "cancelled", "timedout", "timed_out":
+				return true
+			default:
+				return false
+			}
 		},
 	)
 }

@@ -1,7 +1,9 @@
 package viya
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -23,6 +25,29 @@ type ComputeJob struct {
 	Links              []Link                   `json:"links"`
 	// ETag is the current resource ETag from the response, when provided.
 	ETag string `json:"-"`
+	// JobConditionKnown reports whether jobConditionCode was present in the
+	// response as a JSON number. A missing member and an explicit null both
+	// leave it false, so callers never mistake an absent code for SYSCC=0.
+	JobConditionKnown bool `json:"-"`
+}
+
+// UnmarshalJSON records whether jobConditionCode was actually supplied.
+func (j *ComputeJob) UnmarshalJSON(data []byte) error {
+	type computeJobAlias ComputeJob
+	var alias computeJobAlias
+	if err := json.Unmarshal(data, &alias); err != nil {
+		return err
+	}
+	*j = ComputeJob(alias)
+	var probe struct {
+		JobConditionCode json.RawMessage `json:"jobConditionCode"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return err
+	}
+	raw := bytes.TrimSpace(probe.JobConditionCode)
+	j.JobConditionKnown = len(raw) > 0 && !bytes.Equal(raw, []byte("null"))
+	return nil
 }
 
 // ComputeJobsResponse is a collection of SAS Viya Compute jobs.
@@ -176,8 +201,8 @@ func (c *Client) WaitComputeJobCompleted(ctx context.Context, sessionId string, 
 			return c.GetComputeJobInfo(ctx, sessionId, jobId)
 		},
 		func(job ComputeJob) bool {
-			switch job.State {
-			case "completed", "failed", "canceled", "error":
+			switch strings.ToLower(strings.TrimSpace(job.State)) {
+			case "completed", "failed", "canceled", "cancelled", "error", "timedout", "timed_out", "warning":
 				return true
 			default:
 				return false
