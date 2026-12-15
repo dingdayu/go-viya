@@ -30,8 +30,31 @@ jobs:
         run: |
           cd examples/viya-cli
           VERSION="${GITHUB_REF_NAME:-dev}" ./scripts/package-cli.sh
-          ./dist/viya-cli_*/viya-cli --version
-      - name: Upload CLI assets
+      - name: Verify archive outside the checkout
+        run: |
+          set -euo pipefail
+          cd examples/viya-cli/dist
+          archive=$(ls viya-cli_*.tar.gz | head -n 1)
+          sha256sum -c "${archive}.sha256"
+          verify_dir="$(mktemp -d)"
+          tar -xzf "${archive}" -C "${verify_dir}"
+          test -x "${verify_dir}/viya-cli"
+          "${verify_dir}/viya-cli" --version
+          skills_dir="$(mktemp -d)"
+          "${verify_dir}/viya-cli" skills list >/dev/null
+          "${verify_dir}/viya-cli" skills install --dir "${skills_dir}" >/dev/null
+          "${verify_dir}/viya-cli" skills install --dir "${skills_dir}" | grep -q "no files changed"
+          printf '\nlocal edit\n' >> "${skills_dir}/clinical-stats/SKILL.md"
+          if "${verify_dir}/viya-cli" skills install --dir "${skills_dir}" >/dev/null 2>&1; then
+            echo "conflicting skill reinstall unexpectedly succeeded" >&2
+            exit 1
+          fi
+          echo "archive verification passed outside the checkout"
+      - name: Report OpenCode verification boundary
+        run: |
+          echo "This workflow verifies archive layout, --version, skills list/install, idempotency, and conflict refusal."
+          echo "It does not launch an OpenCode runtime. Actual @clinical-stats discovery must be verified in the target OpenCode version."
+      - name: Upload CLI artifacts
         uses: actions/upload-artifact@v4
         with:
           name: viya-cli-${{ github.ref_name }}
