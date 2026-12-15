@@ -50,12 +50,24 @@ jobs:
           check-latest: true
           cache-dependency-path: go.sum
 
-      - name: Check compatibility
-        run: go run golang.org/x/exp/cmd/gorelease@latest -base=latest
+      - name: Check compatibility against the latest SDK tag
+        run: |
+          base=$(git tag --list 'v[0-9]*' --sort=-version:refname | head -n 1)
+          if [ -z "$base" ]; then
+            echo "no SDK tag found" >&2
+            exit 1
+          fi
+          echo "SDK base tag: $base"
+          go run golang.org/x/exp/cmd/gorelease@latest -base="$base"
 
       - name: Enforce incompatible API diff
         run: |
-          base=$(git describe --tags --abbrev=0)
+          base=$(git tag --list 'v[0-9]*' --sort=-version:refname | head -n 1)
+          if [ -z "$base" ]; then
+            echo "no SDK tag found" >&2
+            exit 1
+          fi
+          echo "SDK base tag: $base"
           rm -rf /tmp/apidiff-base /tmp/old.export /tmp/new.export
           git worktree add --detach /tmp/apidiff-base "$base"
           (cd /tmp/apidiff-base && go run golang.org/x/exp/cmd/apidiff@latest -w /tmp/old.export github.com/dingdayu/go-viya)
@@ -114,6 +126,13 @@ jobs:
       - name: Test
         working-directory: examples/viya-cli
         run: go test -race ./...
+
+      - name: Candidate SDK independent build
+        working-directory: examples/viya-cli
+        run: |
+          DIST_DIR="${RUNNER_TEMP}/viya-cli-candidate" \
+            MODE=candidate SDK_DIR=../.. VERSION=v0.0.0-candidate \
+            GOOS=linux GOARCH=amd64 ./scripts/package-cli.sh
 
   test:
     name: Go Test
