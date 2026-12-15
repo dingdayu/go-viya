@@ -78,6 +78,30 @@ func TestVerifyReportBindingRejectsDifferentParameterValue(t *testing.T) {
 	}
 }
 
+func TestVerifyReportBindingComparesWriteReceiptWithPersistedParameter(t *testing.T) {
+	client := verificationFixture(t,
+		`{"id":"new-1","name":"AE Dashboard","parentFolderUri":"/folders/folders/x"}`,
+		`{"dataSources":[{"casResource":{"server":"cas","library":"Public","table":"ADAE_SUMMARY"}}],"parameters":[{"name":"P_VALUE","value":"0.99"}]}`,
+	)
+	operations := []map[string]any{{"setParameterValue": map[string]any{"name": "P_VALUE", "value": "0.05"}}}
+	verification, err := verifyReportBinding(t.Context(), client, "new-1", verificationSpec(), operations)
+	if err == nil || verification.Status != "mismatch" || !strings.Contains(err.Error(), "write receipt") {
+		t.Fatalf("verification=%#v err=%v, want receipt/readback mismatch", verification, err)
+	}
+}
+
+func TestVerifyReportBindingRequiresPersistedParameter(t *testing.T) {
+	client := verificationFixture(t,
+		`{"id":"new-1","name":"AE Dashboard","parentFolderUri":"/folders/folders/x"}`,
+		`{"dataSources":[{"casResource":{"server":"cas","library":"Public","table":"ADAE_SUMMARY"}}]}`,
+	)
+	operations := []map[string]any{{"setParameterValue": map[string]any{"name": "P_VALUE", "value": "0.05"}}}
+	verification, err := verifyReportBinding(t.Context(), client, "new-1", verificationSpec(), operations)
+	if err == nil || verification.Status != "unverified" || !strings.Contains(err.Error(), "persisted content") {
+		t.Fatalf("verification=%#v err=%v, want unverified persisted parameter", verification, err)
+	}
+}
+
 func TestVerifyReportBindingRejectsResidualTemplateSource(t *testing.T) {
 	client := verificationFixture(t,
 		`{"id":"new-1","name":"AE Dashboard","parentFolderUri":"/folders/folders/x"}`,

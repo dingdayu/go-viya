@@ -683,18 +683,17 @@ func verifyReportBinding(ctx context.Context, client *viya.Client, reportID stri
 	}
 
 	parameters := reportContentParameters(content)
-	for name, value := range reportOperationParameterValues(operationResults) {
-		if parameters == nil {
-			parameters = map[string]string{}
-		}
-		parameters[name] = value
-	}
+	operationParameters := reportOperationParameterValues(operationResults)
 	verification.Parameters = parameters
 	for name, want := range spec.Parameters {
 		got, ok := parameters[name]
 		if !ok {
 			verification.Status = "unverified"
-			return verification, fmt.Errorf("new report %s does not expose requested parameter %q in structured content or operation results", reportID, name)
+			return verification, fmt.Errorf("new report %s does not expose requested parameter %q in persisted content; the write response alone is not sufficient", reportID, name)
+		}
+		if operationValue, operationKnown := operationParameters[name]; operationKnown && operationValue != got {
+			verification.Status = "mismatch"
+			return verification, fmt.Errorf("parameter %q write receipt is %q but persisted content reads %q", name, operationValue, got)
 		}
 		if got != want {
 			verification.Status = "mismatch"
