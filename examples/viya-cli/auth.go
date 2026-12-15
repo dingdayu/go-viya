@@ -324,6 +324,12 @@ func authReadinessError(resolved cliConfig) error {
 	if strings.TrimSpace(resolved.BaseURL) == "" {
 		return fmt.Errorf("no SAS Viya endpoint is configured; pass --base-url, set VIYA_BASE_URL, or complete an official sas-viya login")
 	}
+	if _, err := viya.ParseURL(resolved.BaseURL); err != nil {
+		return fmt.Errorf("the configured SAS Viya endpoint is invalid: %w", err)
+	}
+	if _, err := loadCAConfig(resolved.CAFile); err != nil {
+		return err
+	}
 	if resolved.TokenExpired {
 		return fmt.Errorf("the selected cached token expired at %s; obtain a fresh token for this endpoint", resolved.TokenExpiry)
 	}

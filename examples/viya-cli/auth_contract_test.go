@@ -47,6 +47,46 @@ func TestAuthStatusExplicitGroupIgnoresCorruptOfficialCache(t *testing.T) {
 	}
 }
 
+func TestAuthStatusLocalValidationDoesNotRequestNetwork(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatalf("auth status without --check made a network request: %s %s", r.Method, r.URL.Path)
+	}))
+	defer server.Close()
+
+	result, stdout, err := authStatusJSON(t, "--base-url", server.URL, "--access-token", "token", "--no-official-cache")
+	if err != nil {
+		t.Fatalf("auth status error = %v; stdout=%s", err, stdout)
+	}
+	if !result.OK || !result.Ready || result.Checked || result.RemoteVerified {
+		t.Fatalf("result = %#v, want local ready without remote check", result)
+	}
+}
+
+func TestAuthStatusRejectsInvalidEndpointLocally(t *testing.T) {
+	_, stdout, err := authStatusJSON(t, "--base-url", "://invalid", "--access-token", "token", "--no-official-cache")
+	if err == nil {
+		t.Fatalf("auth status error = nil, want invalid endpoint; stdout=%s", stdout)
+	}
+	if !strings.Contains(stdout, "endpoint is invalid") {
+		t.Fatalf("stdout = %s, want local endpoint error", stdout)
+	}
+}
+
+func TestAuthStatusRejectsInvalidCALocally(t *testing.T) {
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "bad.pem")
+	if err := os.WriteFile(ca, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatalf("write CA: %v", err)
+	}
+	_, stdout, err := authStatusJSON(t, "--base-url", "https://viya.example", "--access-token", "token", "--ca-cert", ca, "--no-official-cache")
+	if err == nil {
+		t.Fatalf("auth status error = nil, want invalid CA; stdout=%s", stdout)
+	}
+	if !strings.Contains(stdout, "CA certificate") {
+		t.Fatalf("stdout = %s, want local CA error", stdout)
+	}
+}
+
 func TestAuthStatusCheckUsesCurrentUserResource(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/identities/users/@currentUser" {
