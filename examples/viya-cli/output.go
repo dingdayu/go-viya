@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -23,14 +24,31 @@ func writeCASFailure(w io.Writer, output string, err error) error {
 	if writeErr := writeCommandOutput(w, output, commandResult{OK: false, Error: err.Error()}); writeErr != nil {
 		return writeErr
 	}
-	return exitError{code: 1}
+	return exitError{code: exitCodeForError(err)}
 }
 
 func writeCommandFailure(w io.Writer, output string, err error) error {
 	if writeErr := writeCommandOutput(w, output, commandResult{OK: false, Error: err.Error()}); writeErr != nil {
 		return writeErr
 	}
-	return exitError{code: 1}
+	return exitError{code: exitCodeForError(err)}
+}
+
+// exitCodeForError maps typed CLI errors to the documented exit codes. Plain
+// command errors remain general failures.
+func exitCodeForError(err error) int {
+	if err == nil {
+		return 0
+	}
+	var usage usageError
+	if errors.As(err, &usage) {
+		return 2
+	}
+	var auth authError
+	if errors.As(err, &auth) || errors.Is(err, viya.ErrViyaAuthFailed) || viya.IsUnauthorized(err) || viya.IsForbidden(err) {
+		return 3
+	}
+	return 1
 }
 
 func writeRunOutput(w io.Writer, output string, result runResult) error {
@@ -86,7 +104,7 @@ func normalizeOutput(output string) (string, error) {
 	case "json":
 		return "json", nil
 	default:
-		return "", fmt.Errorf("unsupported output format %q; use text or json", output)
+		return "", usageErrorf("unsupported output format %q; use text or json", output)
 	}
 }
 

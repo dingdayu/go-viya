@@ -294,24 +294,57 @@ func loadCAConfig(path string) (*tls.Config, error) {
 }
 
 type authStatusResult struct {
-	OK             bool     `json:"ok"`
-	ConfigDir      string   `json:"configDir"`
-	Profile        string   `json:"profile,omitempty"`
-	ProfileSource  string   `json:"profileSource,omitempty"`
-	Profiles       []string `json:"profiles,omitempty"`
-	Endpoint       string   `json:"endpoint,omitempty"`
-	EndpointSource string   `json:"endpointSource,omitempty"`
-	AuthMethod     string   `json:"authMethod,omitempty"`
-	AuthSource     string   `json:"authSource,omitempty"`
-	TokenPresent   bool     `json:"tokenPresent"`
-	TokenExpiry    string   `json:"tokenExpiry,omitempty"`
-	TokenExpired   bool     `json:"tokenExpired"`
-	ContextID      string   `json:"contextId,omitempty"`
-	ContextName    string   `json:"contextName,omitempty"`
-	Checked        bool     `json:"checked"`
-	CheckIdentity  string   `json:"checkIdentity,omitempty"`
-	Warnings       []string `json:"warnings,omitempty"`
-	Error          string   `json:"error,omitempty"`
+	OK                bool     `json:"ok"`
+	ConfigParseable   bool     `json:"configParseable"`
+	Ready             bool     `json:"ready"`
+	RemoteVerified    bool     `json:"remoteVerified"`
+	ConfigDir         string   `json:"configDir"`
+	Profile           string   `json:"profile,omitempty"`
+	ProfileSource     string   `json:"profileSource,omitempty"`
+	Profiles          []string `json:"profiles,omitempty"`
+	Endpoint          string   `json:"endpoint,omitempty"`
+	EndpointSource    string   `json:"endpointSource,omitempty"`
+	AuthMethod        string   `json:"authMethod,omitempty"`
+	AuthSource        string   `json:"authSource,omitempty"`
+	TokenPresent      bool     `json:"tokenPresent"`
+	TokenExpiry       string   `json:"tokenExpiry,omitempty"`
+	TokenExpirySource string   `json:"tokenExpirySource,omitempty"`
+	TokenExpired      bool     `json:"tokenExpired"`
+	ContextID         string   `json:"contextId,omitempty"`
+	ContextName       string   `json:"contextName,omitempty"`
+	Checked           bool     `json:"checked"`
+	CheckIdentity     string   `json:"checkIdentity,omitempty"`
+	CheckIdentityName string   `json:"checkIdentityName,omitempty"`
+	CheckStatus       string   `json:"checkStatus,omitempty"`
+	Warnings          []string `json:"warnings,omitempty"`
+	Error             string   `json:"error,omitempty"`
+}
+
+func authReadinessError(resolved cliConfig) error {
+	if strings.TrimSpace(resolved.BaseURL) == "" {
+		return fmt.Errorf("no SAS Viya endpoint is configured; pass --base-url, set VIYA_BASE_URL, or complete an official sas-viya login")
+	}
+	if resolved.TokenExpired {
+		return fmt.Errorf("the selected cached token expired at %s; obtain a fresh token for this endpoint", resolved.TokenExpiry)
+	}
+	if resolved.AuthMethod == "" {
+		return fmt.Errorf("no usable credentials are configured; run the official sas-viya login for this profile or inject VIYA_ACCESS_TOKEN, client credentials, or username/password")
+	}
+	switch resolved.AuthMethod {
+	case "access-token", "official-cache", "legacy-cache":
+		if resolved.AccessToken == "" {
+			return fmt.Errorf("the selected authentication source %q did not produce an access token", resolved.AuthSource)
+		}
+	case "client-credentials":
+		if resolved.ClientSecret == "" {
+			return fmt.Errorf("client-credentials authentication is selected but no client secret is configured")
+		}
+	case "password":
+		if resolved.Username == "" || resolved.Password == "" {
+			return fmt.Errorf("password authentication is selected but username or password is missing")
+		}
+	}
+	return nil
 }
 
 func newAuthCommand(ioStreams cliIO) *cobra.Command {
@@ -345,65 +378,93 @@ inside ~/.sas is accepted read-only; it is not an SSO or refresh-token feature.`
 			cfg := configFromCommand(cmd, opts.cfg)
 			resolved, warnings, err := resolveConfig(cfg)
 			if err != nil {
-				return writeAuthStatus(ioStreams, cfg.Output, authStatusResult{Warnings: warnings, Error: err.Error()}, exitCodeFor("auth"))
+				return writeAuthStatus(ioStreams, cfg.Output, authStatusResult{
+					ConfigDir:       resolved.SASConfigDir,
+					ConfigParseable: false,
+					Warnings:        warnings,
+					Error:           err.Error(),
+				}, exitCodeFor("auth"))
 			}
 			result := authStatusResult{
-				OK:             true,
-				ConfigDir:      resolved.SASConfigDir,
-				Profile:        resolved.Profile,
-				ProfileSource:  resolved.ProfileSource,
-				Endpoint:       resolved.BaseURL,
-				EndpointSource: resolved.EndpointSource,
-				AuthMethod:     resolved.AuthMethod,
-				AuthSource:     resolved.AuthSource,
-				TokenPresent:   resolved.AccessToken != "",
-				TokenExpired:   resolved.TokenExpired,
-				ContextID:      resolved.ContextID,
-				ContextName:    resolved.ContextName,
-				Warnings:       append(warnings, resolved.Warnings...),
+				ConfigParseable:   true,
+				ConfigDir:         resolved.SASConfigDir,
+				Profile:           resolved.Profile,
+				ProfileSource:     resolved.ProfileSource,
+				Endpoint:          resolved.BaseURL,
+				EndpointSource:    resolved.EndpointSource,
+				AuthMethod:        resolved.AuthMethod,
+				AuthSource:        resolved.AuthSource,
+				TokenPresent:      resolved.AccessToken != "",
+				TokenExpiry:       resolved.TokenExpiry,
+				TokenExpirySource: resolved.TokenExpirySource,
+				TokenExpired:      resolved.TokenExpired,
+				ContextID:         resolved.ContextID,
+				ContextName:       resolved.ContextName,
+				Warnings:          append(warnings, resolved.Warnings...),
 			}
 			if resolved.ProfileStore != nil {
 				result.Profiles = resolved.ProfileStore.profileNames()
 			}
-			if resolved.TokenExpiry != "" {
-				result.TokenExpiry = resolved.TokenExpiry
+			if readinessErr := authReadinessError(resolved); readinessErr != nil {
+				result.Ready = false
+				result.OK = false
+				result.Error = readinessErr.Error()
+			} else {
+				result.Ready = true
+				result.OK = true
 			}
 			if check {
 				result.Checked = true
-				provider, providerErr := resolved.tokenProvider()
-				if providerErr != nil {
-					result.OK = false
-					result.Error = providerErr.Error()
+				if !result.Ready {
+					result.CheckStatus = "not_ready"
 				} else {
-					baseURL, parseErr := viya.ParseURL(resolved.BaseURL)
-					if parseErr != nil {
+					tlsConfig, caErr := loadCAConfig(resolved.CAFile)
+					provider, providerErr := resolved.tokenProviderWithTLS(tlsConfig)
+					switch {
+					case caErr != nil:
 						result.OK = false
-						result.Error = parseErr.Error()
-					} else {
-						options := []viya.Option{baseURL, viya.WithTokenProvider(provider)}
-						if tlsConfig, caErr := loadCAConfig(resolved.CAFile); caErr != nil {
+						result.CheckStatus = "failed"
+						result.Error = caErr.Error()
+					case providerErr != nil:
+						result.OK = false
+						result.CheckStatus = "failed"
+						result.Error = providerErr.Error()
+					default:
+						baseURL, parseErr := viya.ParseURL(resolved.BaseURL)
+						if parseErr != nil {
 							result.OK = false
-							result.Error = caErr.Error()
-						} else if tlsConfig != nil {
+							result.CheckStatus = "failed"
+							result.Error = parseErr.Error()
+							break
+						}
+						options := []viya.Option{baseURL, viya.WithTokenProvider(provider)}
+						if tlsConfig != nil {
 							options = append(options, viya.WithTLSConfig(tlsConfig))
 						}
-						if result.OK {
-							client, clientErr := viya.New(options...)
-							if clientErr != nil {
-								result.OK = false
-								result.Error = clientErr.Error()
-							} else {
-								ctx, cancel := context.WithTimeout(cmd.Context(), resolved.Timeout)
-								users, callErr := client.GetIdentitiesUsers(ctx, viya.ListOptions{Limit: 1})
-								cancel()
-								if callErr != nil {
-									result.OK = false
-									result.Error = readableAuthError(callErr)
-								} else if len(users.Items) > 0 {
-									result.CheckIdentity = users.Items[0].ID
-								}
-							}
+						client, clientErr := viya.New(options...)
+						if clientErr != nil {
+							result.OK = false
+							result.CheckStatus = "failed"
+							result.Error = clientErr.Error()
+							break
 						}
+						timeout := resolved.Timeout
+						if timeout <= 0 {
+							timeout = 20 * time.Second
+						}
+						checkCtx, cancel := context.WithTimeout(cmd.Context(), timeout)
+						user, callErr := client.GetCurrentIdentityUser(checkCtx)
+						cancel()
+						if callErr != nil {
+							result.OK = false
+							result.CheckStatus = "failed"
+							result.Error = readableAuthError(callErr)
+							break
+						}
+						result.RemoteVerified = true
+						result.CheckStatus = "verified"
+						result.CheckIdentity = user.ID
+						result.CheckIdentityName = user.Name
 					}
 				}
 			}
@@ -429,6 +490,11 @@ func writeAuthStatus(ioStreams cliIO, output string, result authStatusResult, co
 	} else {
 		w := ioStreams.stdout
 		fmt.Fprintf(w, "config dir: %s\n", result.ConfigDir)
+		fmt.Fprintf(w, "config parseable: %t\n", result.ConfigParseable)
+		fmt.Fprintf(w, "ready: %t\n", result.Ready)
+		if result.Checked {
+			fmt.Fprintf(w, "remote check: %s\n", result.CheckStatus)
+		}
 		if result.Profile != "" {
 			fmt.Fprintf(w, "profile: %s (%s)\n", result.Profile, result.ProfileSource)
 		}
@@ -440,13 +506,13 @@ func writeAuthStatus(ioStreams cliIO, output string, result authStatusResult, co
 		}
 		fmt.Fprintf(w, "token present: %t\n", result.TokenPresent)
 		if result.TokenExpiry != "" {
-			fmt.Fprintf(w, "token expiry: %s (expired: %t)\n", result.TokenExpiry, result.TokenExpired)
+			fmt.Fprintf(w, "token expiry: %s (%s, expired: %t)\n", result.TokenExpiry, result.TokenExpirySource, result.TokenExpired)
 		}
 		if result.ContextName != "" || result.ContextID != "" {
 			fmt.Fprintf(w, "compute context: %s (%s)\n", result.ContextName, result.ContextID)
 		}
-		if result.Checked {
-			fmt.Fprintf(w, "identity check: %s\n", result.CheckIdentity)
+		if result.Checked && result.RemoteVerified {
+			fmt.Fprintf(w, "identity: %s (%s)\n", result.CheckIdentityName, result.CheckIdentity)
 		}
 		for _, warning := range result.Warnings {
 			fmt.Fprintf(w, "warning: %s\n", warning)

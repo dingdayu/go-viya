@@ -115,6 +115,11 @@ func main() {
 		if errors.As(err, &exitErr) {
 			os.Exit(exitErr.code)
 		}
+		var usage usageError
+		if errors.As(err, &usage) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -126,4 +131,32 @@ type exitError struct {
 
 func (e exitError) Error() string {
 	return fmt.Sprintf("exit code %d", e.code)
+}
+
+// usageError marks invalid flags, inputs, or unsupported output formats so the
+// CLI can return the documented usage/preflight exit code.
+type usageError struct {
+	err error
+}
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
+func usageErrorf(format string, args ...any) error {
+	return usageError{err: fmt.Errorf(format, args...)}
+}
+
+// authError marks endpoint/profile/credential resolution failures.
+type authError struct {
+	err error
+}
+
+func (e authError) Error() string { return e.err.Error() }
+func (e authError) Unwrap() error { return e.err }
+
+func authErrorf(err error) error {
+	if err == nil {
+		return nil
+	}
+	return authError{err: err}
 }

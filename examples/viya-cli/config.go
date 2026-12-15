@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -58,6 +60,7 @@ type cliConfig struct {
 	ContextIDSource   string
 	ContextNameSource string
 	TokenExpiry       string
+	TokenExpirySource string
 	TokenExpired      bool
 	Warnings          []string
 	ProfileStore      *officialProfileStore
@@ -72,16 +75,23 @@ func newConfiguredClient(cfg cliConfig) (*viya.Client, context.Context, context.
 func newConfiguredClientContext(parent context.Context, cfg cliConfig) (*viya.Client, context.Context, context.CancelFunc, cliConfig, error) {
 	resolved, warnings, err := resolveConfig(cfg)
 	if err != nil {
-		return nil, nil, nil, resolved, err
+		return nil, nil, nil, resolved, authErrorf(err)
 	}
 	resolved.Warnings = append(resolved.Warnings, warnings...)
 	if strings.TrimSpace(resolved.BaseURL) == "" {
-		return nil, nil, nil, resolved, fmt.Errorf("SAS Viya base URL is required; use --base-url, VIYA_BASE_URL, or an official sas-viya profile with sas-endpoint")
+		return nil, nil, nil, resolved, authErrorf(fmt.Errorf("SAS Viya base URL is required; use --base-url, VIYA_BASE_URL, or an official sas-viya profile with sas-endpoint"))
+	}
+	if resolved.TokenExpired {
+		return nil, nil, nil, resolved, authErrorf(fmt.Errorf("the selected cached token expired at %s; obtain a fresh token for this endpoint", resolved.TokenExpiry))
 	}
 
-	provider, err := resolved.tokenProvider()
+	tlsConfig, err := loadCAConfig(resolved.CAFile)
 	if err != nil {
-		return nil, nil, nil, resolved, err
+		return nil, nil, nil, resolved, authErrorf(err)
+	}
+	provider, err := resolved.tokenProviderWithTLS(tlsConfig)
+	if err != nil {
+		return nil, nil, nil, resolved, authErrorf(err)
 	}
 
 	timeout := resolved.Timeout
@@ -99,11 +109,6 @@ func newConfiguredClientContext(parent context.Context, cfg cliConfig) (*viya.Cl
 		return nil, nil, nil, resolved, err
 	}
 	options := []viya.Option{baseURLOpt, viya.WithTokenProvider(provider)}
-	tlsConfig, err := loadCAConfig(resolved.CAFile)
-	if err != nil {
-		cancel()
-		return nil, nil, nil, resolved, err
-	}
 	if tlsConfig != nil {
 		options = append(options, viya.WithTLSConfig(tlsConfig))
 	}
@@ -147,7 +152,17 @@ func resolveConfig(cfg cliConfig) (cliConfig, []string, error) {
 
 	var legacyConfig, legacyCredentials map[string]any
 	store := &officialProfileStore{Profiles: map[string]officialProfile{}}
-	if !cfg.DisableOfficialCache && cfg.SASConfigDir != "" {
+	envProfileSelected := env("SAS_CLI_PROFILE", "VIYA_PROFILE", "SAS_PROFILE") != ""
+	explicitEndpoint := cfg.BaseURLSet || cfg.BaseURL != "" || env("VIYA_BASE_URL", "SAS_VIYA_URL", "SAS_SERVICES_ENDPOINT", "SAS_BASE_URL") != ""
+	explicitAuth := cfg.AccessTokenSet || cfg.AccessToken != "" || cfg.ClientSecretSet || cfg.ClientSecret != "" || cfg.PasswordSet || cfg.Password != "" ||
+		env("VIYA_ACCESS_TOKEN", "SAS_ACCESS_TOKEN", "ACCESS_TOKEN", "VIYA_CLIENT_SECRET", "SAS_CLIENT_SECRET", "VIYA_PASSWORD", "SAS_PASSWORD") != ""
+	readOfficialCache := !cfg.DisableOfficialCache && cfg.SASConfigDir != "" &&
+		(cfg.ProfileSet || envProfileSelected || !(explicitEndpoint && explicitAuth))
+	if !readOfficialCache {
+		if !cfg.DisableOfficialCache && cfg.SASConfigDir != "" && explicitEndpoint && explicitAuth {
+			warnings = append(warnings, "official sas-viya cache was not read because the endpoint and credentials were supplied explicitly; no cached profile can override them")
+		}
+	} else {
 		configValues, _, err := readJSONObject(filepath.Join(cfg.SASConfigDir, "config.json"))
 		if err != nil {
 			return cfg, warnings, err
@@ -216,7 +231,18 @@ func resolveConfig(cfg cliConfig) (cliConfig, []string, error) {
 	cfg.Password = firstNonEmpty(cfg.Password, env("VIYA_PASSWORD", "SAS_PASSWORD"), lookupAny(legacy, "password", "pass"), profile.Password)
 
 	explicitToken := firstNonEmpty(cfg.AccessToken, env("VIYA_ACCESS_TOKEN", "SAS_ACCESS_TOKEN", "ACCESS_TOKEN"))
-	cachedToken := firstNonEmpty(lookupAny(legacy, "accessToken", "access_token", "token"), profile.AccessToken)
+	legacyToken := lookupAny(legacy, "accessToken", "access_token", "token")
+	officialToken := ""
+	if hasOfficialProfile {
+		officialToken = profile.AccessToken
+	}
+	cachedToken, cachedTokenSource := "", ""
+	switch {
+	case officialToken != "":
+		cachedToken, cachedTokenSource = officialToken, "official-cache"
+	case legacyToken != "":
+		cachedToken, cachedTokenSource = legacyToken, "legacy-cache"
+	}
 	explicitCredential := credentialSource(cfg, "client-secret") == "cli" || credentialSource(cfg, "client-secret") == "env" ||
 		credentialSource(cfg, "password") == "cli" || credentialSource(cfg, "password") == "env"
 	switch {
@@ -229,8 +255,8 @@ func resolveConfig(cfg cliConfig) (cliConfig, []string, error) {
 		cfg.AuthMethod = "access-token"
 	case cachedToken != "" && !explicitCredential:
 		cfg.AccessToken = cachedToken
-		cfg.AuthSource = "profile"
-		cfg.AuthMethod = "official-cache"
+		cfg.AuthSource = cachedTokenSource
+		cfg.AuthMethod = cachedTokenSource
 	}
 	if cfg.AccessToken == "" {
 		switch {
@@ -244,15 +270,19 @@ func resolveConfig(cfg cliConfig) (cliConfig, []string, error) {
 	}
 
 	if cfg.AuthMethod == "official-cache" {
+		cfg.TokenExpirySource = "official-cache"
 		if profile.HasExpiry {
 			cfg.TokenExpiry = profile.Expiry.UTC().Format(time.RFC3339)
 			if time.Now().After(profile.Expiry) {
 				cfg.TokenExpired = true
-				return cfg, warnings, fmt.Errorf("cached access token for profile %q expired at %s; run the official sas-viya login for that profile or inject a fresh token. This CLI does not refresh tokens", profile.Name, cfg.TokenExpiry)
+				warnings = append(warnings, fmt.Sprintf("cached access token for profile %q expired at %s; run the official sas-viya login for that profile or inject a fresh token. This CLI does not refresh tokens", profile.Name, cfg.TokenExpiry))
 			}
 		} else if profile.ExpiryRaw != "" {
 			warnings = append(warnings, fmt.Sprintf("cached token for profile %q has an unverified expiry; confirm the official CLI cache format for the target version", profile.Name))
 		}
+	} else if cfg.AuthMethod == "legacy-cache" {
+		cfg.TokenExpirySource = "legacy-cache"
+		warnings = append(warnings, "cached token was read from the legacy profile layout; its expiry is not paired with this token and remains unverified")
 	}
 
 	contextID := firstNonEmpty(cfg.ContextID, env("VIYA_COMPUTE_CONTEXT_ID", "SAS_COMPUTE_CONTEXT_ID"))
@@ -406,6 +436,10 @@ func legacyProfileValues(configValues, credentialValues map[string]any, profile 
 }
 
 func (c cliConfig) tokenProvider() (viya.TokenProvider, error) {
+	return c.tokenProviderWithTLS(nil)
+}
+
+func (c cliConfig) tokenProviderWithTLS(tlsConfig *tls.Config) (viya.TokenProvider, error) {
 	if c.AccessToken != "" {
 		return staticTokenProvider(c.AccessToken), nil
 	}
@@ -413,11 +447,17 @@ func (c cliConfig) tokenProvider() (viya.TokenProvider, error) {
 	if err != nil {
 		return nil, err
 	}
+	tokenOptions := []viya.TokenProviderOption{}
+	if tlsConfig != nil {
+		client := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig.Clone()}}
+		tokenOptions = append(tokenOptions, viya.WithTokenHTTPClient(client))
+	}
 	if c.ClientSecret != "" && c.Username == "" && c.Password == "" {
-		return viya.NewClientCredentialsTokenProvider(c.ClientID, c.ClientSecret, baseURL)
+		return viya.NewClientCredentialsTokenProviderWithOptions(c.ClientID, c.ClientSecret, baseURL, tokenOptions...)
 	}
 	if c.Username != "" && c.Password != "" {
-		return viya.NewPasswordTokenProvider(c.Username, c.Password, baseURL, viya.WithOAuthClient(c.ClientID, c.ClientSecret))
+		tokenOptions = append(tokenOptions, viya.WithOAuthClient(c.ClientID, c.ClientSecret))
+		return viya.NewPasswordTokenProvider(c.Username, c.Password, baseURL, tokenOptions...)
 	}
 	return nil, fmt.Errorf("credentials are required; run `viya-cli auth status`, complete the official sas-viya login for the selected profile, or inject VIYA_ACCESS_TOKEN, client credentials, or username/password. Password grant depends on the target deployment's SAS Logon configuration")
 }
@@ -518,7 +558,7 @@ func firstNonEmpty(values ...string) string {
 
 func requireFlag(name string, value string) error {
 	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("--%s is required", name)
+		return usageErrorf("--%s is required", name)
 	}
 	return nil
 }
