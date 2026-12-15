@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/dingdayu/go-viya/examples/viya-cli/report.schema.json",
   "title": "viya-cli Visual Analytics dashboard spec",
-  "description": "Version 1 declarative dashboard spec. Template mode is preferred; from-scratch mode is limited to approved summary data and barChart, pieChart, and listTable objects.",
+  "description": "Version 1 declarative dashboard spec. Template mode derives the report with changeData; from-scratch mode is limited to approved summary data and barChart, pieChart, and listTable objects.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "name"],
@@ -14,7 +14,7 @@
     "templateReportId": {
       "type": "string",
       "minLength": 1,
-      "description": "Approved Visual Analytics report ID to copy. Template mode."
+      "description": "Approved Visual Analytics report ID to derive from. Template mode."
     },
     "targetFolder": {
       "type": "string",
@@ -27,6 +27,10 @@
     },
     "dataSource": {
       "$ref": "#/$defs/dataSource"
+    },
+    "originalDataSource": {
+      "$ref": "#/$defs/dataSource",
+      "description": "Template mode only: the exact template data source replaced by changeData. Required when templateReportId and dataSource are both set."
     },
     "parameters": {
       "type": "object",
@@ -65,6 +69,25 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "required": ["templateReportId", "dataSource"]
+      },
+      "then": { "required": ["originalDataSource"] }
+    },
+    {
+      "if": { "required": ["templateReportId"] },
+      "then": {
+        "not": {
+          "anyOf": [
+            { "required": ["pages"] },
+            { "required": ["objects"] }
+          ]
+        }
+      }
+    }
+  ],
   "$defs": {
     "dataSource": {
       "type": "object",
