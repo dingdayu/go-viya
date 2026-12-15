@@ -42,9 +42,11 @@ files without `--force`.
 | Submit ad hoc asynchronous code | `jobs submit` | Job Execution service; accepted is not completed |
 | Run an already deployed Studio flow | `jobs execute --request-id <id>` | Uses the deployed job request; never resubmits code |
 | Isolated launcher + file set | `batch run` | Batch service; expected files are collected from the file set |
+| Recover Batch files | `batch collect` | Reads an existing file set; never resubmits |
+| Recover Compute evidence | `session evidence` | Reads an existing session/job; never resubmits |
 | Review Studio-generated SAS | `studio export-code` | Writes code only; does not execute or deploy |
-| Create an approved dashboard | `reports plan` then `reports create` | Template copy first; from-scratch is limited |
-| Render a dashboard | `reports preview` | PNG/PDF; no filters, no silent full-report fallback |
+| Create an approved dashboard | `reports plan` then `reports create` | Template derivation with changeData |
+| Render a dashboard | `reports preview` | PNG/PDF; async is reported as pending |
 
 Do not treat these commands as interchangeable. `run` and `workflow` use
 Compute sessions; `jobs` uses Job Execution; `batch` uses a Batch context and a
@@ -69,7 +71,11 @@ viya-cli auth status --sas-config-dir /managed/sas
 
 CI should inject `VIYA_ACCESS_TOKEN` or client credentials from a managed secret
 store. Password grant is deployment-dependent; do not assume it is enabled.
-Enterprise TLS uses `--ca-cert`; TLS verification is never disabled.
+Enterprise TLS uses `--ca-cert`; TLS verification is never disabled, and the CA
+applies to both SAS Logon token requests and Viya API calls. `auth status`
+separates `configParseable`, `ready`, and `remoteVerified`; missing endpoint or
+credentials is not ready and exits non-zero. `--check` uses
+`/identities/users/@currentUser`, not the first directory user.
 
 If `auth status` reports an expired token, stop and obtain a fresh login or
 secret. Do not guess credentials, switch login methods silently, or copy tokens
@@ -93,11 +99,15 @@ The run result separates execution from QC:
 
 Default QC is `errors`: a completed Compute job whose log contains `ERROR`
 fails. `--qc warnings` (or legacy `--fail-on-warning`) also fails on warnings;
-`--qc strict` additionally requires complete log evidence. `--qc off` records
-diagnostics without gating.
+`--qc strict` additionally requires complete log evidence and a reported
+`jobConditionCode`; `--qc off` records diagnostics without gating. Typed
+`type:error`/`type:warning` lines are diagnosed even without a text prefix.
+Missing or null `jobConditionCode`/`returnCode` is unknown, not zero.
 
-A completed job is not a QC pass. Inspect `status`, `qc`, diagnostics, the
-expected files, and the log evidence.
+`run` and `batch run` return bounded JSON by default. Use `--include-output` for
+raw log/listing or STDOUT/STDERR text; `--print-log` prints full text output.
+A completed job is not a QC pass. Inspect `status`, `qc`, diagnostics, expected
+files, and log evidence.
 
 ## Evidence and expected ODS files
 
@@ -129,8 +139,16 @@ viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
 The result separately reports SAS execution (`status`) and `deliverables`
 (`collected`, `missing`, `unreadable`, `incomplete`, or `unsupported`). The file
 set is kept until expected files are collected; incomplete collection keeps it
-for investigation. ODS generation belongs in the SAS program. Do not assume a
-remote file appears in the Viya Files Service automatically.
+for investigation. `--expect-file` requires `--artifact-dir`. ODS generation
+belongs in the SAS program. Do not assume a remote file appears in the Viya Files
+Service automatically.
+
+Recover a collection without resubmitting:
+
+```bash
+viya-cli batch collect --file-set fs-123 --job job-123 \
+  --artifact-dir ./artifacts/tlf-001-recovery --expect-file output/ae.rtf -o json
+```
 
 ## Workflow plans
 
@@ -142,8 +160,12 @@ viya-cli workflow run --file workflow.yaml --artifact-dir ./artifacts/wf-001 -o 
 
 `workflow` is a local Git-managed Compute plan, not a Studio flow. Shared
 sessions share WORK and macro state; isolated branches do not. Relative paths
-resolve from the plan directory, and output paths may not escape it. Local paths
-are not automatically accessible on the remote Compute host.
+resolve from the plan directory, and output paths may not escape it, may not
+already exist, and may not be declared twice. Local paths are not automatically
+accessible on the remote Compute host. Declared top-level `outputs` are required
+deliverables; unsupported workflow collection returns non-zero. Use
+`batch run --expect-file` for verified ODS collection. If a local wait stops,
+recover evidence with `session evidence` rather than resubmitting.
 
 ## Deployed Studio flows
 
@@ -178,12 +200,17 @@ viya-cli reports create --file dashboard.yaml -o json
 viya-cli reports preview --id <report-id> --format png --out ./preview/dashboard.png
 ```
 
-Before creating, show the user the template ID, data source, metric denominator
-and filters, target folder, new name, and expected parameter changes; obtain
-confirmation. `create` copies the approved template with `resultNameConflict=abort`,
-never overwrites the template or an existing report, then reads the new report
-back to verify its actual data source and parameters. If verification or preview
-fails, do not report the dashboard as "verified usable".
+Before creating, show the user the template ID, original and replacement data
+source, metric denominator and filters, target folder, new name, and expected
+parameter changes; obtain confirmation. `plan` is offline by default;
+`plan --check` adds a bounded read-only preflight. `create` derives the report
+with `changeData` from `originalDataSource` to `dataSource` in one operation
+request, using `resultNameConflict=abort`, then reads metadata and structured
+content back. It never overwrites the template or an existing report. If the
+report was created but the binding, folder, parameter value, or report ID cannot
+be verified, it returns `partial` with recovery information and does not report
+the dashboard as "verified usable". An asynchronous preview is reported as
+pending with a job reference and no image file.
 
 A Visual Analytics dashboard is an operational/QC product. It is separate from
 the formal ODS TLF files produced by reviewed SAS programs.

@@ -5,8 +5,19 @@ mocks belong in this repository.
 
 ## Done
 
-- Compute `run` with execution/QC/evidence separation, typed log paging,
-  SYSCC handling, bounded text output, and non-overwriting artifact bundles.
+- Compute typed log line types (`type:error`/`type:warning`), page-integrity
+  checks, SYSCC presence, strict QC, and bounded evidence collection.
+- Batch return-code presence, `--expect-file` preflight, and `batch collect`
+  recovery without resubmitting.
+- `session evidence` recovery and ownership/state-verified `session cleanup`.
+- Job Execution request-version snapshots and non-accepted wait failures.
+- Auth status readiness split, current-user check, explicit-group cache isolation,
+  token/expiry source pairing, and CA coverage for OAuth plus API calls.
+- Visual Analytics `changeData` template derivation, structured binding checks,
+  `plan --check`, and pending async preview references.
+- Exclusive/atomic output writes for workflow, Studio, reports, and skill install.
+- Synthetic workflow SAS inputs, schemas, README/SKILL/llms updates, and
+  binary-level exit/JSON tests.
 - Read-only official `sas-viya` profile cache, `auth status`, endpoint/auth
   grouping, expiry and cross-environment checks.
 - Read-only Compute context discovery with priority/ambiguity rules and verified
@@ -18,8 +29,9 @@ mocks belong in this repository.
 - Job Execution request submission (`jobs execute --request-id`), state update
   cancellation, `logLocation` reads, and request/job/log artifacts.
 - Studio `export-code` that never executes or deploys.
-- Visual Analytics `reports plan/create/preview`: template copy, abort conflict,
-  binding read-back, limited from-scratch objects, PNG/PDF preview.
+- Visual Analytics `reports plan/create/preview`: atomic `changeData` template
+  derivation, structured binding read-back, limited from-scratch objects,
+  `plan --check`, and pending PNG/PDF preview.
 - Embedded self-contained `clinical-stats` skill with references, project/user
   installation, idempotency, and conflict protection.
 - Versioned CLI packaging with SHA-256, smoke test, and a non-publishing CI

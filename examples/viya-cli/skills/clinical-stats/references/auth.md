@@ -20,9 +20,13 @@
   profile, then `Default`. If several profiles exist and none is selected, the
   command fails and lists them rather than choosing by file order.
 - Cached bearer tokens are accepted read-only. This is not native SSO, automatic
-  refresh, or logout support.
+  refresh, or logout support. A cached token and its expiry are taken from the
+  same source; a legacy-layout token does not borrow an official profile expiry.
 - An expired cached token fails with an actionable error. Obtain a fresh login
   or secret; do not guess.
+- If both the endpoint and credentials are supplied explicitly (flags or
+  environment), the official cache is not read, so an unrelated corrupt cache
+  cannot override the explicit group.
 
 The exact cache layout is tied to the installed official CLI version. Verify it
 against the target version before relying on it in unattended automation.
@@ -37,11 +41,16 @@ Endpoint and authentication are resolved as one group. The CLI refuses:
 - mixing an explicit endpoint with a lower-priority cached profile.
 
 Use `viya-cli auth status` for a side-effect-free summary:
-`--profile`, endpoint source, auth method, token presence/expiry, selected
-Compute context, and profile warnings. Add `--check` for one read-only identity
-request. Never print the token value.
+`configParseable`, `ready`, `remoteVerified`, `--profile`, endpoint source, auth
+method, token presence/expiry, selected Compute context, and profile warnings.
+A missing endpoint or credentials is parseable but not ready and returns a
+non-zero authentication exit. Add `--check` for one read-only
+`/identities/users/@currentUser` request; it does not assume the first directory
+user is the caller and does not require directory listing permission. Never print
+the token value.
 
-Enterprise TLS: pass `--ca-cert /path/to/ca.pem`. Verification stays enabled;
+Enterprise TLS: pass `--ca-cert /path/to/ca.pem`. The CA applies to both the SAS
+Logon OAuth token request and Viya API calls. Verification stays enabled;
 `viya-cli` has no insecure-skip-verify option.
 
 ## Compute contexts

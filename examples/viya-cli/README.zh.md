@@ -46,7 +46,9 @@ viya-cli auth status --sas-config-dir /managed/sas -o json
 viya-cli --ca-cert /etc/pki/enterprise-ca.pem run --file program.sas
 ```
 
-endpoint 和认证来源按整组选择，不会把某个 profile 的缓存 token 发往另一个显式 endpoint。profile 缺失、多 profile 歧义、配置损坏、token 过期都会给出脱敏、可行动的错误。password grant 是否可用取决于部署的 SAS Logon 配置。TLS 校验始终开启。
+`auth status` 分别报告 `configParseable`、`ready` 和 `remoteVerified`。缺少 endpoint 或凭证时配置可解析但未就绪，并返回非零认证退出码。`--check` 调用官方 `/identities/users/@currentUser`，不会把目录列表第一项当作当前用户，也不要求目录查询权限。只有 `remoteVerified=true` 才表示 token 已被远端接受。
+
+endpoint 和认证来源按整组选择，不会把某个 profile 的缓存 token 发往另一个显式 endpoint。profile 缺失、多 profile 歧义、配置损坏、token 过期都会给出脱敏、可行动的错误。endpoint 与凭证都显式提供时不读取官方 `~/.sas` 缓存，无关坏缓存不能覆盖显式认证组。缓存 token 与 expiry 必须同源；legacy 布局的 token 不会借用官方 profile 的 expiry。password grant 是否可用取决于部署的 SAS Logon 配置。TLS 校验始终开启，`--ca-cert` 同时作用于 OAuth token 请求和 Viya API 调用。
 
 只读发现 Compute context：
 
@@ -65,6 +67,8 @@ viya-cli compute contexts -o json
 | 提交临时异步代码 | `jobs submit` | Job Execution 服务 |
 | 运行已部署的 Studio Flow | `jobs execute --request-id <id>` | 已持久化的 Job Execution request |
 | 隔离 launcher + file set | `batch run` | Batch context、file set、STDOUT/STDERR/文件 |
+| 恢复 Batch 文件 | `batch collect` | 读取现有 file set，不重提作业 |
+| 恢复 Compute 证据 | `session evidence` | 按现有 session/job ID 读取，不重提作业 |
 | 审阅 Studio 生成的代码 | `studio export-code` | 只写代码，不执行 |
 | 从批准模板创建 dashboard | `reports plan` / `reports create` | Visual Analytics 报表操作 |
 | 渲染 dashboard | `reports preview` | PNG/PDF，可指定对象范围 |
@@ -86,9 +90,9 @@ viya-cli run --file program.sas --qc strict --print-log
 - `jobConditionKnown` 与 `syscc`：未知 SYSCC 不会伪装成 0
 - `diagnostics`、`warnings`、`resume`、`artifactDir`、`errorCode`、`phase`
 
-默认 QC 为 `errors`：Compute 作业即使 `completed`，日志含 SAS `ERROR` 也失败。`--qc warnings`（或兼容的 `--fail-on-warning`）对 WARNING 也失败；`--qc strict` 还要求完整日志证据；`--qc off` 只记录诊断、不做门禁。
+默认 QC 为 `errors`：Compute 作业即使 `completed`，日志含 SAS `ERROR` 也失败。`--qc warnings`（或兼容的 `--fail-on-warning`）对 WARNING 也失败；`--qc strict` 还要求完整日志证据和实际返回的 `jobConditionCode`；缺失的 SYSCC 是 unknown，不是 0。`--qc off` 只记录诊断、不做门禁。
 
-日志优先按官方 typed collection 分页读取，并验证 text 回退。结果区分空、缺失、部分和完整；最后一页的 WARNING 也会被收集。缺失或截断的必要日志不能通过严格 QC。
+日志优先按官方 typed collection 分页读取，并验证 text 回退。官方 `type:error`/`type:warning` 行即使文本没有 `ERROR`/`WARNING` 前缀也会被诊断；文本回退单独解析前缀。重复、错位、短页、中断或不支持的媒体类型返回 partial/missing，不会标 complete。结果区分空、缺失、部分和完整；缺失、空或截断的必要日志不能通过严格 QC。JSON 默认不内嵌原始日志/listing，需要时加 `--include-output`；文本模式需要完整输出时用 `--print-log`。
 
 `--artifact-dir` 必须是新目录或空目录。CLI 创建唯一运行目录、加独占锁，拒绝并行或复用输出。失败运行仍保留程序、已采集证据、result、manifest 和 ID。`manifest.json` 记录 schema 版本、运行 ID、实际 context、session/job ID、相对路径、SHA-256、证据状态、QC 和错误。缺失日志记录为 missing，不会写成空但“完整”的日志。哈希用于内容校验，不是防篡改审计系统或监管放行证明。
 
@@ -100,7 +104,17 @@ viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
   --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
 ```
 
-SAS 程序负责通过 ODS 生成 RTF/PDF；CLI 负责从 Batch file set 收集声明文件、核对名称/大小/哈希并记录来源 job。结果分别表示 SAS 执行（`status`）与 `deliverables`（`collected`、`missing`、`unreadable`、`incomplete`、`unsupported`）。作业可能仍在运行、等待超时或状态未知时保留 file set；预期文件未收齐前也不清理。作业完成但文件缺失不等于交付成功。不要假定远端文件会自动出现在 Viya Files Service。
+SAS 程序负责通过 ODS 生成 RTF/PDF；CLI 负责从 Batch file set 收集声明文件、核对名称/大小/哈希并记录来源 job。结果分别表示 SAS 执行（`status`）与 `deliverables`（`collected`、`missing`、`unreadable`、`incomplete`、`unsupported`）。作业可能仍在运行、等待超时或状态未知时保留 file set；预期文件未收齐前也不清理。作业完成但文件缺失不等于交付成功。`--expect-file` 必须配合 `--artifact-dir`，重复文件名会在提交前被拒绝。`batch run` 默认不把 STDOUT/STDERR 放进 JSON，需要时加 `--include-output`。
+
+本地超时或中断后，可用已记录的 file set/job ID 恢复收集而不重提作业：
+
+```bash
+viya-cli batch collect --file-set fs-123 --job job-123 \
+  --artifact-dir ./artifacts/tlf-001-recovery \
+  --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
+```
+
+`batch collect` 只读取 file set，不创建作业、不删除 file set，也不声称原运行成功。不要假定远端文件会自动出现在 Viya Files Service。
 
 ## Workflow 计划
 
@@ -110,7 +124,7 @@ viya-cli workflow check --file workflow.yaml      # 引用文件、路径、输�
 viya-cli workflow run --file workflow.yaml --artifact-dir ./artifacts/wf-001 -o json
 ```
 
-`workflow` 是 Git 管理的本地 Compute 计划，不是 Studio Flow。串行步骤默认共享 session；隔离的并行分支各自创建 session。共享 session 共享 WORK 和宏。输出路径不得越过计划目录。本地路径不等于远端可访问。顶层 `outputs` 可声明预期远端文件；在目标部署通道验证前，Compute/workflow 收集状态明确为 `unsupported`，不会声称已收集文件。
+`workflow` 是 Git 管理的本地 Compute 计划，不是 Studio Flow。串行步骤默认共享 session；隔离的并行分支各自创建 session。共享 session 共享 WORK 和宏。输出路径不得越过计划目录、不得已存在，也不能由两个步骤声明同一路径。顶层 `outputs` 声明的是必需远端文件；由于 Compute/workflow 收集通道尚未验证，交付状态为 `unsupported` 且命令返回非零，不会声称已收齐。需要可核验的 ODS 交付时使用 `batch run --expect-file`。本地等待中断时 workflow 保留 session 并报告 ID，可稍后用 `session evidence` 读取日志和 listing，不会重提作业。
 
 ## Studio Flow 与代码审阅
 
@@ -137,11 +151,11 @@ viya-cli reports create --file dashboard.yaml -o json
 viya-cli reports preview --id <report-id> --format png --out ./preview/dashboard.png
 ```
 
-`plan` 解析版本化声明式 spec，输出目标目录、数据源、参数、对象计划、写入项和能力边界，不发起 HTTP 请求。`create` 以 `resultNameConflict=abort` 复制批准模板（绝不覆盖模板或现有报表），只对新报表应用 `updateData`/`setParameterValue`，随后读回新报表核验实际绑定。绑定或参数无法确认时失败，不报告“已验证可用”。
+`plan` 解析版本化声明式 spec，输出目标目录、数据源、参数、对象计划、写入项和能力边界；默认不发起 HTTP 请求。`plan --check` 追加有界的只读预检：模板、模板原始数据源、目标文件夹和替换 CAS 表。模板模式拒绝 `pages`/`objects`，不会静默忽略；换表时必须提供 `originalDataSource`。
 
-从零创建只支持批准的汇总表和 `barChart`、`pieChart`、`listTable` 对象；其他类型明确返回能力边界。`reports preview` 支持 PNG/PDF 和可选对象标签。筛选不支持时直接失败，不会悄悄回退到整份报表或无过滤导出。部分部署的 PDF 导出是异步的，会明确报告为 pending。
+`create` 以 `resultNameConflict=abort` 从批准模板派生新报表，并在同一个报表操作请求中用 `changeData` 把声明的原始源替换为新源，目标目录不会先暴露仍绑定旧源的副本。随后读回报表元数据和结构化内容，逐项核对实际 report ID、名称、文件夹、CAS server/library/table 和参数值。表名只出现在标题、同名异库、残留模板源或返回错误 report ID 都不算 verified。报表已创建但绑定未核验时返回 `partial`、report ID 和恢复说明，绝不报告“已验证可用”。
 
-VA dashboard 是运营/QC 产物，与 SAS ODS 生成的正式 TLF 分开。
+从零创建只支持批准的汇总表和 `barChart`、`pieChart`、`listTable` 对象；其他类型明确返回能力边界。`reports preview` 支持 PNG/PDF 和可选对象标签。筛选不支持时直接失败，不会悄悄回退到整份报表或无过滤导出。同源异步导出会返回 `pending` 和作业位置且不写文件；只有有界下载到预期媒体类型后才可能视为完成。VA dashboard 是运营/QC 产物，与 SAS ODS 生成的正式 TLF 分开。
 
 ## Skill
 
@@ -166,12 +180,15 @@ viya-cli skills install --dir ./skills
 
 ## 迁移说明
 
-- `run` 文本输出改为摘要；需要旧的完整日志/listing 流请用 `--print-log`。
+- `run` 文本输出改为摘要；需要旧的完整日志/listing 流请用 `--print-log`。JSON 仅在 `--include-output` 时包含原始文本。
+- `batch run` JSON 默认不含 STDOUT/STDERR；需要时加 `--include-output`。恢复收集使用 `batch collect`，不重提作业。
 - 默认 QC 会让“已完成但日志含 SAS ERROR”的作业失败；`--qc off` 恢复只记录诊断。
 - `jobs cancel` 改为更新状态（`PUT .../state?value=canceled`），不再 DELETE 作业记录。
-- `session cleanup` 默认只预览；删除需 `--apply`。活跃 session 和归属未知的 session 会跳过。
+- `session cleanup` 默认只预览；只有 `--apply` 会删除，`--dry-run=false` 单独使用会报错。活跃 session、其他用户的 session 和归属不可核验的 session 会跳过。
 - 存在多个可见 Compute context 且未指定时，`run`/`workflow` 停止并列出候选，不再取第一项。
 - `--artifact-dir` 现在要求新目录或空目录，并加独占锁。
+- `auth status` 区分 `ready` 与 `remoteVerified`；缺少 endpoint 或凭证返回非零。
+- `reports` 模板换表需要 `originalDataSource`，使用 `changeData`，并拒绝 `pages`/`objects`。
 
 ## 目标环境验收矩阵
 
@@ -181,12 +198,45 @@ viya-cli skills install --dir ./skills
 | --- | --- | --- |
 | 官方 `sas-viya` 缓存 | 宽容解析、profile、过期、只读、错配测试 | 已安装官方 CLI 版本的实际路径与格式 |
 | Compute context/session | 优先级、歧义、成对校验、session 复用 | 部署是否暴露 session→context 链接 |
-| Compute log/listing | typed 分页、回退、空/缺失/部分、最后一页 WARNING | 目标 Compute 版本的媒体类型与分页行为 |
-| Job Execution | request 提交、状态更新、`logLocation`、同源 | provider 日志媒体类型与异步行为 |
-| Batch | 返回码、超时不清理、预期文件收集 | file set 输出布局与权限 |
-| Studio 代码导出 | 请求/响应契约、不执行 | `getGeneratedCode` 可用性与路径语义 |
-| VA 模板创建 | 复制、abort 冲突、读回绑定 | 报表操作支持、参数可观测性、预览/PDF 异步 |
+| Compute log/listing | typed 行类型、分页、回退、空/缺失/部分、重复/错位/短页/中断 | 目标 Compute 版本的媒体类型与分页行为 |
+| Job Execution | request 提交、request 版本快照、状态更新、`logLocation`、同源、有界等待失败 | provider 日志媒体类型与异步行为 |
+| Batch | returnCode 存在性、超时不清理、预期文件收集、`batch collect` 恢复 | file set 输出布局与权限 |
+| Studio 代码导出 | 请求/响应契约、空代码拒绝、不执行 | `getGeneratedCode` 可用性、路径语义、读取会话副作用 |
+| VA 模板创建 | 原子 `changeData` 派生、结构化绑定读回、文件夹/ID/参数核对 | 报表操作支持、参数可观测性、预览/PDF 异步 |
 | Skill 安装 | 文件、幂等、冲突、OpenCode 布局 | 用户实际 OpenCode 版本的发现行为 |
+
+## 合成数据演练
+
+以下顺序用于目标环境；所有路径均为本地合成产物，不得出现真实租户 URL、token 或研究数据。
+
+```bash
+sas-viya auth login --profile clinical
+viya-cli auth status --profile clinical
+viya-cli compute contexts -o json
+
+# 失败程序是证据，不是通过
+viya-cli run --file program.sas --artifact-dir ./artifacts/run-001 -o json
+
+# 修正后换新目录重跑
+viya-cli run --file program.sas --artifact-dir ./artifacts/run-002 --qc strict -o json
+
+# Batch 生成并收集 ODS TLF
+viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
+  --artifact-dir ./artifacts/tlf-001 \
+  --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
+```
+
+已部署 Flow 与 dashboard：
+
+```bash
+viya-cli jobs requests --limit 20
+viya-cli jobs execute --request-id <request-id> --artifact-dir ./artifacts/flow-001 -o json
+viya-cli reports plan --file examples/dashboard.yaml --check -o json
+viya-cli reports create --file examples/dashboard.yaml -o json
+viya-cli reports preview --id <new-report-id> --format png --out ./preview/dashboard.png
+```
+
+本地超时后用保留的 ID 走 `session evidence`、`jobs status/log` 或 `batch collect`，不要重提作业。预览返回 `pending` 时记录作业引用，不得宣称 dashboard 已验收。最终 TLF QC 与递交批准仍由人工和组织负责。
 
 ## 示例
 

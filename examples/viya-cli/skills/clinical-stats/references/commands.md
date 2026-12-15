@@ -5,7 +5,7 @@ All commands accept `-o json` for structured output. Check `ok` first, then
 
 | Command | Purpose |
 | --- | --- |
-| `auth status [--check]` | Read-only profile/endpoint/auth/expiry summary |
+| `auth status [--check]` | Read-only profile/endpoint/auth/expiry summary; `--check` uses `@currentUser` |
 | `compute contexts` | Read-only Compute context discovery |
 | `run --file/--code` | One synchronous Compute execution with diagnostics/QC |
 | `workflow validate/check/run` | Local Git-managed Compute plan |
@@ -13,9 +13,11 @@ All commands accept `-o json` for structured output. Check `ok` first, then
 | `jobs execute --request-id` | Already deployed Job Execution request / Studio flow |
 | `jobs status/log/cancel` | Job Execution inspection and state update |
 | `batch run` | Batch context + file set + expected output collection |
+| `batch collect` | Recover files from an existing file set without resubmitting |
+| `session evidence` | Recover Compute log/listing by session and job ID |
 | `studio export-code` | Export Studio-generated SAS for review |
 | `reports list/get` | Inspect existing reports |
-| `reports plan/create` | Plan or create an approved Visual Analytics dashboard |
+| `reports plan [--check]/create` | Plan or create an approved Visual Analytics dashboard |
 | `reports preview` | Render PNG/PDF without filters or fallback |
 | `session list/get/delete/cleanup` | Inspect/reclaim Compute sessions |
 
@@ -35,18 +37,20 @@ not depend on fields that are not documented.
 
 ## Artifacts
 
-`run`, `workflow`, `batch`, `jobs execute`, and `reports create` accept
-`--artifact-dir`. The directory must be new or empty. Manifests record IDs,
-status, evidence, QC, relative paths, and hashes. Full SAS output is embedded in
-JSON only with `--include-output`; text output is a bounded summary unless
-`--print-log` is used.
+`run`, `workflow`, `batch`, `jobs execute`, `reports create`, and `session evidence`
+accept `--artifact-dir`. The directory must be new or empty. Manifests record
+IDs, status, evidence, QC, relative paths, and hashes. Full SAS output is
+embedded in JSON only with `--include-output`; text output is a bounded summary
+unless `--print-log` is used.
 
 ## Limitations to state explicitly
 
 - Compute session representations may not expose their context; the CLI marks it
   unverified rather than guessing.
 - From-scratch dashboards support only barChart, pieChart, and listTable.
-- PDF export may be asynchronous on some deployments.
+- A same-origin asynchronous preview is pending with a job reference; it is not
+  an accepted dashboard.
 - Visual Analytics filters are not supported by the preview command.
+- Batch and Compute recovery commands never resubmit a job.
 - Official CLI cache layout and real API behavior must be verified on the target
   SAS Viya version, license, and permissions.

@@ -53,16 +53,28 @@ The CLI reads the official `~/.sas` cache read-only and never refreshes, repairs
 or logs out the cache. It does not claim SSO or automatic refresh.
 
 ```bash
-viya-cli auth status --check              # one read-only identity request
+viya-cli auth status --check              # one read-only current-user request
 viya-cli auth status --sas-config-dir /managed/sas -o json
 viya-cli --ca-cert /etc/pki/enterprise-ca.pem run --file program.sas
 ```
 
+`auth status` reports `configParseable`, `ready`, and `remoteVerified`
+separately. A missing endpoint or credential set is parseable but not ready and
+returns a non-zero authentication exit. `--check` calls the documented
+`/identities/users/@currentUser` resource; it does not treat the first directory
+user as the caller and does not require a directory listing permission. `ok` is
+not a claim that the token was accepted remotely unless `remoteVerified` is
+true.
+
 Endpoint and authentication are selected as one group. A profile token is never
 sent to a different explicit endpoint. Ambiguous profiles, missing profiles,
 corrupt cache files, and expired tokens fail with redacted, actionable errors.
-Password grant depends on the deployment's SAS Logon policy. TLS verification
-is always enabled.
+When the endpoint and credentials are both supplied explicitly, the official
+`~/.sas` cache is not read, so an unrelated corrupt cache cannot override the
+explicit group. Cached tokens and expiry are taken from the same source; a
+legacy-layout token does not borrow an official profile's expiry. Password grant
+depends on the deployment's SAS Logon policy. TLS verification is always enabled,
+and `--ca-cert` applies to both the OAuth token request and Viya API calls.
 
 Discover Compute contexts without creating a session:
 
@@ -84,6 +96,8 @@ contexts, the CLI stops instead of choosing the first one.
 | Submit ad hoc asynchronous code | `jobs submit` | Job Execution service |
 | Run an already deployed Studio flow | `jobs execute --request-id <id>` | Persisted Job Execution request |
 | Isolated launcher + file set | `batch run` | Batch context, file set, STDOUT/STDERR/files |
+| Recover Batch files | `batch collect` | Existing file set; never resubmits |
+| Recover Compute evidence | `session evidence` | Existing session/job ID; never resubmits |
 | Review Studio-generated code | `studio export-code` | Writes code only; never executes |
 | Create a dashboard from an approved template | `reports plan` / `reports create` | Visual Analytics report operations |
 | Render a dashboard | `reports preview` | PNG/PDF, optional object scope |
@@ -107,15 +121,23 @@ The result separates execution, QC, and evidence:
 - `jobConditionKnown` and `syscc`: unknown SYSCC is not reported as 0
 - `diagnostics`, `warnings`, `resume`, `artifactDir`, `errorCode`, `phase`
 
+JSON is bounded by default: raw log and listing text are collected for QC and
+artifacts but included only with `--include-output` (or printed in text mode
+with `--print-log`).
+
 Default QC is `errors`: a Compute job that reports `completed` but whose log has
 a SAS `ERROR` fails. `--qc warnings` (or the legacy `--fail-on-warning`) also
-fails on warnings. `--qc strict` requires complete log evidence. `--qc off`
-records diagnostics without gating.
+fails on warnings. `--qc strict` requires complete log evidence and a reported
+`jobConditionCode`; an absent SYSCC is unknown, not zero. `--qc off` records
+diagnostics without gating.
 
 Logs are read from the documented typed collection with pagination, with a
 verified text fallback. The result distinguishes empty, missing, partial, and
-complete evidence. A last-page warning is included. A missing or truncated log
-never passes strict QC.
+complete evidence. An official `type:error` or `type:warning` line is diagnosed
+even when the text has no `ERROR`/`WARNING` prefix; the text fallback parses
+prefixes separately. Duplicate, misaligned, short, interrupted, or
+unsupported-media-type responses are partial or missing, never complete. A
+missing or truncated log never passes strict QC.
 
 `--artifact-dir` must be new or empty. The CLI creates a unique run directory,
 takes an exclusive lock, and refuses concurrent or reused output. A failed run
@@ -139,7 +161,21 @@ separate SAS execution (`status`) from `deliverables` (`collected`, `missing`,
 `unreadable`, `incomplete`, `unsupported`). The file set is kept while a job may
 still use it, after a timeout or unknown state, and until expected files are
 collected. A completed job with missing output is not a deliverable success.
-Do not assume a remote file automatically appears in the Viya Files Service.
+`--expect-file` requires `--artifact-dir` and duplicate names are rejected before
+submission. `batch run` does not include STDOUT/STDERR in JSON unless
+`--include-output` is passed.
+
+To recover a collection after a local timeout or interruption without
+resubmitting, use the file set and job IDs already recorded:
+
+```bash
+viya-cli batch collect --file-set fs-123 --job job-123 \
+  --artifact-dir ./artifacts/tlf-001-recovery \
+  --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
+```
+
+`batch collect` only reads the file set. It never creates a job, deletes a file
+set, or claims the original run succeeded.
 
 ## Workflow plans
 
@@ -152,10 +188,14 @@ viya-cli workflow run --file workflow.yaml --artifact-dir ./artifacts/wf-001 -o 
 `workflow` is a local Git-managed Compute plan, not a Studio flow. Serial steps
 share the default session; isolated parallel branches get separate sessions.
 Shared sessions share WORK and macros. Output paths may not escape the plan
-directory. Local paths are not automatically visible on the remote host.
-Top-level `outputs` may declare expected remote files; Compute/workflow
-collection is reported as `unsupported` until the target deployment's channel is
-verified, so no files are claimed as collected.
+directory, may not already exist, and may not be declared by two steps.
+Top-level `outputs` declare required remote files; because the Compute/workflow
+collection channel is not verified, the delivery is reported as `unsupported`
+and the command returns non-zero rather than claiming the files were collected.
+Use `batch run --expect-file` for verified ODS collection.
+
+If a local wait stops, the workflow keeps its sessions and reports their IDs;
+`session evidence` can read the job log and listing later without resubmitting.
 
 ## Studio flows and code review
 
@@ -166,9 +206,15 @@ viya-cli jobs execute --request-id <id> --artifact-dir ./artifacts/flow-001 -o j
 
 `jobs execute` uses the official “submit the specified job request” operation.
 It records the request ID, version/modified time, actual job ID, log evidence,
-and artifacts. It never submits inline code, picks a request by name, replaces a
-request, or redeploys a flow. Editing the original `.flw` requires redeployment
-in Studio before this command sees the new version.
+and artifacts. When the job response includes a `jobRequest` snapshot, its
+version is compared with the pre-submit request; a mismatch is not verified.
+Without a snapshot, the result marks `requestVersionSource=pre-submit-read`
+instead of pretending the running version was observed. A local timeout,
+cancellation, or polling failure is reported as `execute.wait_failed` with the
+last state and job ID; `accepted` is never a synchronous success. It never
+submits inline code, picks a request by name, replaces a request, or redeploys a
+flow. Editing the original `.flw` requires redeployment in Studio before this
+command sees the new version.
 
 ```bash
 viya-cli studio export-code --source content \
@@ -190,19 +236,32 @@ viya-cli reports preview --id <report-id> --format png --out ./preview/dashboard
 ```
 
 `plan` parses a versioned, declarative spec and prints the target folder, data
-source, parameters, object plan, writes, and capability boundaries. It performs
-no HTTP requests. `create` copies an approved template with
-`resultNameConflict=abort` (never overwriting the template or an existing
-report), applies `updateData`/`setParameterValue` to the new report, then reads
-the new content back to verify the actual binding. If the binding or parameter
-cannot be verified, it fails instead of reporting “verified usable”.
+source, parameters, object plan, writes, and capability boundaries. Without
+`--check` it performs no HTTP requests. `plan --check` adds a bounded read-only
+preflight of the template, its original data source, the target folder, and the
+replacement CAS table. Template mode rejects `pages`/`objects` instead of
+silently ignoring them, and a data source replacement requires
+`originalDataSource`.
+
+`create` derives the new report from the approved template with
+`resultNameConflict=abort` and `changeData` from the declared original source to
+the replacement source in one report-operation request, so the target folder
+never exposes a copy with the old binding. It then reads report metadata and
+structured content back and compares the actual report ID, name, folder, CAS
+server/library/table, and parameter values with the request. A table name in a
+title, the same table in another library, a residual template source, or a
+different returned report ID is not verified. If the report was created but the
+binding is unverified, the result is `partial` with the report ID and a recovery
+note; it is never reported “verified usable”.
 
 From-scratch mode is limited to approved summary tables and `barChart`,
 `pieChart`, and `listTable` objects. Other object types are rejected as outside
 the verified capability boundary. `reports preview` supports PNG/PDF and an
 optional object label. Unsupported filters and failed renders fail; there is no
-silent fallback to an unfiltered or whole-report export. PDF export may be
-asynchronous on some deployments and is reported as pending.
+silent fallback to an unfiltered or whole-report export. A same-origin
+asynchronous export is reported as `pending` with the job location and no file;
+the CLI does not claim the dashboard is accepted until a bounded download of the
+expected media type succeeds.
 
 A dashboard is an operational/QC product. It is separate from formal ODS TLF
 files.
@@ -238,16 +297,24 @@ reinstall is idempotent. OpenCode discovers directory skills as
 ## Migration notes
 
 - `run` text output is now a summary. Use `--print-log` for the previous full
-  log/listing stream.
+  log/listing stream; JSON includes raw text only with `--include-output`.
+- `batch run` JSON no longer includes STDOUT/STDERR by default. Pass
+  `--include-output` for the previous behavior; use `batch collect` to recover
+  files without resubmitting.
 - Default QC now fails a completed Compute job with SAS `ERROR`. Use `--qc off`
   to restore diagnostic-only behavior.
 - `jobs cancel` updates job state (`PUT .../state?value=canceled`) instead of
   deleting the job record.
-- `session cleanup` previews by default; pass `--apply` to delete. Active
-  sessions and unverified owners are skipped.
+- `session cleanup` previews by default; only `--apply` deletes.
+  `--dry-run=false` alone is an error. Active sessions, other users' sessions,
+  and sessions whose ownership cannot be verified are skipped.
 - With several visible Compute contexts and no selector, `run`/`workflow` now
   stop and list candidates instead of choosing the first one.
 - `--artifact-dir` now requires a new or empty directory and takes a lock.
+- `auth status` now separates `ready` from `remoteVerified`; a missing endpoint
+  or credentials returns a non-zero exit.
+- `reports` template mode requires `originalDataSource` when changing the data
+  source, uses `changeData`, and rejects `pages`/`objects`.
 
 ## Target-environment verification matrix
 
@@ -258,12 +325,56 @@ must still be verified on the target SAS Viya version, license, and permissions:
 | --- | --- | --- |
 | Official `sas-viya` cache | Tolerant parser, profiles, expiry, read-only, mismatch tests | Exact path/format for the installed official CLI version |
 | Compute context/session | Priority, ambiguity, pair checks, session reuse | Whether the deployment exposes a session→context link |
-| Compute log/listing | Typed paging, fallback, empty/missing/partial, last-page warning | Media types and paging behavior of the target Compute version |
-| Job Execution | Request submit, state update, `logLocation`, same-origin | Provider log media type and async behavior |
-| Batch | Return code, timeout keep, expected file collection | File set output layout and permissions |
-| Studio code export | Request/response contract, no execution | `getGeneratedCode` availability and path semantics |
-| VA template create | Copy, abort conflict, binding read-back | Report operation support, parameter observability, preview/PDF async |
+| Compute log/listing | Typed line types, paging, fallback, empty/missing/partial, duplicate/misaligned/short/interrupted pages | Media types and paging behavior of the target Compute version |
+| Job Execution | Request submit, request-version snapshot, state update, `logLocation`, same-origin, bounded wait failure | Provider log media type and async behavior |
+| Batch | Return-code presence, timeout keep, expected file collection, `batch collect` recovery | File set output layout and permissions |
+| Studio code export | Request/response contract, empty-code refusal, no execution | `getGeneratedCode` availability, path semantics, reading-session side effects |
+| VA template create | Atomic `changeData` derivation, structured binding read-back, folder/ID/parameter checks | Report operation support, parameter observability, preview/PDF async |
 | Skill install | Files, idempotency, conflicts, OpenCode layout | OpenCode discovery in the user's installed version |
+
+## Worked example (synthetic)
+
+This is the intended human/agent sequence on a target environment. All paths are
+local synthetic artifacts; never paste real tenant URLs, tokens, or study data.
+
+```bash
+# 1. Human terminal: official login, then read-only inspection
+sas-viya auth login --profile clinical
+viya-cli auth status --profile clinical
+
+# 2. Choose a Compute context without creating a session
+viya-cli compute contexts -o json
+
+# 3. A failing program is evidence, not a pass
+viya-cli run --file program.sas --artifact-dir ./artifacts/run-001 -o json
+
+# 4. Fix the program and rerun into a new directory
+viya-cli run --file program.sas --artifact-dir ./artifacts/run-002 --qc strict -o json
+
+# 5. ODS TLF delivery is collected from a Batch file set
+viya-cli batch run --file tlf.sas --context-name "SAS Batch" \
+  --artifact-dir ./artifacts/tlf-001 \
+  --expect-file output/ae.rtf --expect-file output/ae.pdf -o json
+
+# 6. Human QC inspects the collected files and evidence; the CLI does not
+#    approve a submission.
+```
+
+Deployed Studio flow and an approved dashboard template:
+
+```bash
+viya-cli jobs requests --limit 20
+viya-cli jobs execute --request-id <request-id> --artifact-dir ./artifacts/flow-001 -o json
+viya-cli reports plan --file examples/dashboard.yaml --check -o json
+viya-cli reports create --file examples/dashboard.yaml -o json
+viya-cli reports preview --id <new-report-id> --format png --out ./preview/dashboard.png
+```
+
+If the flow exits due to a local timeout, use `session evidence` (Compute) or
+`jobs status`/`jobs log` (Job Execution) with the preserved IDs; do not
+resubmit. If Batch collection is interrupted, use `batch collect` with the
+preserved file-set ID. If preview returns `pending`, record the job reference
+and do not call the dashboard verified.
 
 ## Examples
 

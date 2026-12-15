@@ -42,7 +42,9 @@ viya-cli skills install --dir <dir>
   defaults: context, autoexec, pre/post code, variables.
 - Environment: `VIYA_ACCESS_TOKEN`, client credentials, username/password,
   `VIYA_BASE_URL`, `VIYA_COMPUTE_CONTEXT_ID`/`_NAME`, `SAS_CLI_PROFILE`.
-- `auth status` is side-effect free. `--check` makes one read-only identity call.
+- `auth status` is side-effect free. It reports `configParseable`, `ready`, and
+  `remoteVerified` separately; no endpoint or credentials is not ready and
+  returns non-zero. `--check` calls `/identities/users/@currentUser`.
 - Never print tokens. Never write or refresh the official cache. Enterprise TLS
   uses `--ca-cert`; verification is never disabled.
 - Endpoint and auth are selected as a group. Cross-profile/endpoint mixing is
@@ -57,6 +59,8 @@ viya-cli skills install --dir <dir>
 | Ad hoc async code | `jobs submit` |
 | Deployed Studio flow request | `jobs execute --request-id` |
 | Batch + expected ODS files | `batch run --expect-file` |
+| Recover Batch files without resubmitting | `batch collect` |
+| Recover Compute log/listing by session/job ID | `session evidence` |
 | Studio code review | `studio export-code` |
 | Approved dashboard template | `reports plan/create` |
 | Dashboard render | `reports preview` |
@@ -74,8 +78,14 @@ YAML, and do not replace or redeploy a request during `jobs execute`.
 - `schemaVersion`, `errorCode`, `phase`, `resume`, `artifactDir`.
 
 Default QC is `errors`; `--qc warnings`/`--fail-on-warning` adds warnings;
-`--qc strict` requires complete log evidence; `--qc off` disables gating.
-Strict QC never passes missing/partial logs. A completed job is not a pass.
+`--qc strict` requires complete log evidence and a reported `jobConditionCode`;
+`--qc off` disables gating but never reports a pass. Typed `type:error` and
+`type:warning` lines are diagnosed even without a text prefix. An absent or
+null `jobConditionCode`/`returnCode` is unknown, not zero. A completed job is not
+a pass.
+
+`run` and `batch run` return bounded JSON by default. Use `--include-output` for
+raw log/listing or STDOUT/STDERR text; use `--print-log` for text output.
 
 ## Evidence rules
 
@@ -99,11 +109,16 @@ viya-cli reports create --file dashboard.yaml -o json
 viya-cli reports preview --id <id> --format png --out ./preview/dashboard.png
 ```
 
-`studio export-code` never executes or deploys. `reports plan` performs zero
-writes. `reports create` copies the template with `abort`, applies binding and
-parameter operations only to the new report, and reads it back. It must not
-report “verified usable” when the data source, parameter, or preview cannot be
-confirmed. From-scratch objects are limited to barChart, pieChart, listTable.
+`studio export-code` never executes or deploys. A Compute reference may create a
+short-lived reading session; the result reports `sessionMayBeCreated`.
+`reports plan` performs zero writes; `--check` adds a bounded read-only
+preflight. `reports create` derives the template with `changeData` from
+`originalDataSource` to `dataSource` in one request and reads metadata plus
+structured content back. It must not report “verified usable” when the ID,
+folder, data source, parameter value, or preview cannot be confirmed. From-scratch
+objects are limited to barChart, pieChart, listTable. Template mode rejects
+pages/objects. An asynchronous preview returns a real pending job reference,
+never a claimed dashboard acceptance.
 
 ## Testing and verification
 
