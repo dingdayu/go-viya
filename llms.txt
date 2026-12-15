@@ -27,17 +27,20 @@ This repository is intentionally narrow in scope: it is not a generated client f
 - Default client helpers: `SetDefaultClient`, `GetDefaultClient`, `MustGetDefaultClient`
 - Authentication: `TokenProvider`, `NewClientCredentialsTokenProvider`, `NewPasswordTokenProvider`, `NewAuthCodeTokenProvider`, `WithOAuthClient`, `WithOAuthClientProvider`, `WithTokenTracerProvider`
 - Auth failure sentinel: `ErrViyaAuthFailed`
-- Error handling: `APIError`, `AsAPIError`, `IsNotFound`, `IsConflict`, `IsUnauthorized`, `IsForbidden`, `IsRateLimited`, `IsServerError`, `ErrUnsafeLink`
-- Collections and waiting: `ListOptions`, `ListAll`, `WaitBatchJobCompleted`, `WaitComputeJobCompleted`
-- Streaming: `OpenFile`, `DownloadFileTo`, `OpenBatchFile`, `DownloadBatchFileTo`
+- Error handling: `APIError`, `AsAPIError`, `IsNotFound`, `IsConflict`, `IsUnauthorized`, `IsForbidden`, `IsRateLimited`, `IsServerError`, `IsUnsupported`, `ErrUnsafeLink`, `ErrContentTooLarge`, `ErrContentTruncated`, `ErrUnexpectedPartialContent`, `ErrUnexpectedContent`, `ErrUnsupported`
+- Collections and waiting: `ListOptions`, `ListAll`, `ErrListIncomplete`, `IncompleteListError`, `WaitBatchJobCompleted`, `WaitComputeJobCompleted`
+- Streaming and bounded reads: `OpenFile`, `DownloadFileTo`, `OpenBatchFile`, `DownloadBatchFileTo`, `DownloadBatchFileToLimited`, `GetJobExecutionJobLogInfoBounded`, `GetComputeFileContentBounded`, `GetComputeFilerefContentBounded`
+- Batch and Job Execution submissions: `CreateBatchJob`, `CreateBatchJobVersioned`, `CreateBatchJobWithReceipt`, `BatchJobReceipt`, `SubmitJobExecutionCodeWithReceipt`, `JobExecutionSubmitReceipt`, `SubmissionOutcome`
+- Compute session files: `GetComputeFileProperties`, `GetComputeFilerefInfo`, `GetComputeFileContentBounded`, `GetComputeFilerefContentBounded`
+- REST contract notes and deployment acceptance: `docs/rest-contracts.md`
 - Conditional updates: `WithIfMatch`
 
 ## What the library covers
 
 - Identities: refresh cache, list users and groups, read LDAP configuration, patch LDAP group configuration, update LDAP object filters
 - Configuration: read configuration definitions
-- Batch: contexts, file sets, files, jobs, reusable batch servers, job logs and state
-- Compute: contexts, sessions, jobs, output, logs
+- Batch: contexts, file sets, files, jobs (explicit v1/v2 media types and receipts), reusable batch servers, job logs and state
+- Compute: contexts, sessions, jobs, output, logs, read-only session files/filerefs with bounded content
 - CAS: discover servers/caslibs/tables/columns, inspect a caslib, load and unload tables, upload CSV data, promote tables
 - Files: list, inspect, upload, stream, and download Viya Files Service files
 - Job Execution: submit SAS code, inspect jobs, cancel jobs, retrieve logs

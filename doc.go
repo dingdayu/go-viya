@@ -30,9 +30,13 @@
 //
 // Non-2xx responses are returned as *APIError. Use errors.As to inspect the
 // status code, SAS error code, details, request ID, or Retry-After, and use
-// IsNotFound, IsConflict, IsUnauthorized, IsForbidden, IsRateLimited, and
-// IsServerError for common cases. Authorization failures can be checked with
-// errors.Is(err, ErrViyaAuthFailed).
+// IsNotFound, IsConflict, IsUnauthorized, IsForbidden, IsRateLimited,
+// IsServerError, and IsUnsupported for common cases. Authorization failures
+// can be checked with errors.Is(err, ErrViyaAuthFailed). Content read failures
+// can be checked with ErrContentTooLarge, ErrContentTruncated,
+// ErrUnexpectedPartialContent, and ErrUnexpectedContent. Incomplete collection
+// pagination returns an error matching ErrListIncomplete after any items already
+// yielded.
 //
 // APIError.Body contains a bounded copy of the raw response body. It is
 // intentionally excluded from Error(), spans, and default logging because it

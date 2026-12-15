@@ -265,17 +265,15 @@ func (c *Client) GetCASTableDataColumns(ctx context.Context, serverID string, ca
 
 func (c *Client) getAllCASTableDataColumns(ctx context.Context, serverID string, caslibName string, tableName string) ([]CASTableColumn, error) {
 	const pageLimit = 1000
+	path := c.apiPath("/dataTables/dataSources/%s/tables/%s/columns", casDataSourceID(serverID, caslibName), tableName)
 	columns := make([]CASTableColumn, 0)
-	for start := 0; ; start += pageLimit {
-		page, err := c.GetCASTableDataColumns(ctx, serverID, caslibName, tableName, ListOptions{Start: start, Limit: pageLimit})
+	for column, err := range ListAll[CASTableColumn](ctx, c, path, ListOptions{Limit: pageLimit}) {
 		if err != nil {
 			return nil, err
 		}
-		columns = append(columns, page.Items...)
-		if len(page.Items) < pageLimit || (page.Count > 0 && len(columns) >= page.Count) {
-			return columns, nil
-		}
+		columns = append(columns, column)
 	}
+	return columns, nil
 }
 
 type casRowSetResponse struct {

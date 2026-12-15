@@ -22,6 +22,11 @@ func (s *JobExecutionService) Submit(ctx context.Context, req SubmitJobExecution
 	return s.c.SubmitJobExecutionCode(ctx, req)
 }
 
+// SubmitWithReceipt submits SAS code and returns a typed receipt.
+func (s *JobExecutionService) SubmitWithReceipt(ctx context.Context, req SubmitJobExecutionCodeRequest) (JobExecutionSubmitReceipt, error) {
+	return s.c.SubmitJobExecutionCodeWithReceipt(ctx, req)
+}
+
 // Cancel cancels a Job Execution job.
 func (s *JobExecutionService) Cancel(ctx context.Context, jobID string) error {
 	return s.c.CancelJobExecutionJob(ctx, jobID)
@@ -30,4 +35,14 @@ func (s *JobExecutionService) Cancel(ctx context.Context, jobID string) error {
 // Log returns the log for a Job Execution job when available.
 func (s *JobExecutionService) Log(ctx context.Context, jobID string) (string, error) {
 	return s.c.GetJobExecutionJobLog(ctx, jobID)
+}
+
+// LogInfo returns bounded log metadata and content for a job.
+func (s *JobExecutionService) LogInfo(ctx context.Context, jobID string) (JobExecutionLogInfo, error) {
+	return s.c.GetJobExecutionJobLogInfo(ctx, jobID)
+}
+
+// LogBounded returns log metadata and content read with a local byte limit.
+func (s *JobExecutionService) LogBounded(ctx context.Context, jobID string, maxBytes int64) (JobExecutionLogInfo, error) {
+	return s.c.GetJobExecutionJobLogInfoBounded(ctx, jobID, maxBytes)
 }

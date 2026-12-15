@@ -33,6 +33,9 @@ Read these documents according to the task scope:
   conventions, and SAS Viya REST modeling.
 - `docs/release.md`: release notes, Conventional Commits, release-please, and
   Go module compatibility checks.
+- `docs/rest-contracts.md`: versioned Batch media types/receipts, bounded JES
+  logs, Compute session file APIs, pagination completeness, and deployment
+  acceptance items.
 
 ## Open Source Quality Bar
 

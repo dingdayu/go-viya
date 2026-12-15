@@ -63,6 +63,16 @@ func (s *BatchJobsService) Create(ctx context.Context, req SubmitBatchJobRequest
 	return s.c.CreateBatchJob(ctx, req)
 }
 
+// CreateVersioned submits a Batch job with an explicit versioned request media type.
+func (s *BatchJobsService) CreateVersioned(ctx context.Context, req SubmitBatchJobRequest) (BatchJob, error) {
+	return s.c.CreateBatchJobVersioned(ctx, req)
+}
+
+// CreateWithReceipt submits a Batch job and returns a typed receipt.
+func (s *BatchJobsService) CreateWithReceipt(ctx context.Context, req SubmitBatchJobRequest) (BatchJobReceipt, error) {
+	return s.c.CreateBatchJobWithReceipt(ctx, req)
+}
+
 // Delete deletes a Batch job.
 func (s *BatchJobsService) Delete(ctx context.Context, jobID string) error {
 	return s.c.DeleteBatchJob(ctx, jobID)

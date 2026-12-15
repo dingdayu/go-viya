@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/dingdayu/go-viya/internal/rest"
 )
 
 // BatchJob describes a SAS Viya Batch job and its execution state.
@@ -88,7 +92,27 @@ func (c *Client) GetBatchJobInfo(ctx context.Context, jobID string) (resp BatchJ
 	return resp, err
 }
 
+// Batch job request schema versions supported by the Batch API.
+const (
+	BatchJobRequestVersion1 = 1
+	BatchJobRequestVersion2 = 2
+)
+
 // SubmitBatchJobRequest is the request body for creating a SAS Viya Batch job.
+//
+// FileSetID, SASProgramName, and LauncherOptions.BatchContextID are required
+// for both versions. The SAS program is transported in the file set; an
+// absolute SASProgramName is not treated as a NAS or pod path.
+//
+// LogFile, ListFile, and OutputDir are available only in version 2. They name
+// paths inside the Batch server pod (or, for a file name without a directory,
+// files placed under OutputDir/the file set) and require the deployment to grant
+// the job access to that pod filesystem. They do not enable starting a program
+// directly from a NAS mount.
+//
+// CreateBatchJob keeps the legacy application/json wire for version 1 and uses
+// the versioned media type for version 2. Use CreateBatchJobVersioned when the
+// caller wants an explicit v1 or v2 request media type in every request.
 type SubmitBatchJobRequest struct {
 	FileSetID       string          `json:"fileSetId"`
 	LauncherOptions LauncherOptions `json:"launcherOptions"`
@@ -102,6 +126,80 @@ type SubmitBatchJobRequest struct {
 	Version         int             `json:"version"`
 }
 
+// Validate checks the request against the documented Batch SAS job request
+// schema before any network request is made.
+func (r SubmitBatchJobRequest) Validate() error {
+	switch r.Version {
+	case BatchJobRequestVersion1, BatchJobRequestVersion2:
+	case 0:
+		return &InvalidParameterError{Parameter: "version", Reason: "must be 1 or 2"}
+	default:
+		return &InvalidParameterError{Parameter: "version", Reason: "must be 1 or 2"}
+	}
+	if strings.TrimSpace(r.FileSetID) == "" {
+		return &InvalidParameterError{Parameter: "fileSetId", Reason: "must not be empty"}
+	}
+	if strings.TrimSpace(r.LauncherOptions.BatchContextID) == "" {
+		return &InvalidParameterError{Parameter: "launcherOptions.batchContextId", Reason: "must not be empty"}
+	}
+	if strings.TrimSpace(r.SASProgramName) == "" {
+		return &InvalidParameterError{Parameter: "sasProgramName", Reason: "must not be empty"}
+	}
+	if r.RestartType != "" {
+		switch r.RestartType {
+		case "job", "label", "none", "step":
+		default:
+			return &InvalidParameterError{Parameter: "restartType", Reason: "must be job, label, none, or step"}
+		}
+	}
+	if r.Version == BatchJobRequestVersion1 {
+		for _, field := range []struct {
+			name  string
+			value string
+		}{
+			{"logFile", r.LogFile},
+			{"listFile", r.ListFile},
+			{"outputDir", r.OutputDir},
+		} {
+			if strings.TrimSpace(field.value) != "" {
+				return &InvalidParameterError{Parameter: field.name, Reason: "requires batch job request version 2"}
+			}
+		}
+	}
+	for _, field := range []struct {
+		name  string
+		value string
+		max   int
+	}{
+		{"sasOptions", r.SASOptions, 1000},
+		{"logFile", r.LogFile, 1000},
+		{"listFile", r.ListFile, 1000},
+		{"outputDir", r.OutputDir, 1000},
+		{"launcherOptions.jobName", r.LauncherOptions.JobName, 100},
+		{"launcherOptions.requiredResources", r.LauncherOptions.RequiredResources, 500},
+		{"launcherOptions.workloadQueueName", r.LauncherOptions.WorkloadQueueName, 250},
+	} {
+		if utf8.RuneCountInString(field.value) > field.max {
+			return &InvalidParameterError{Parameter: field.name, Reason: fmt.Sprintf("must not exceed %d characters", field.max)}
+		}
+	}
+	return nil
+}
+
+func (r SubmitBatchJobRequest) requestContentType(forceVersioned bool) (string, error) {
+	if err := r.Validate(); err != nil {
+		return "", err
+	}
+	if r.Version == BatchJobRequestVersion2 {
+		return ContentTypeBatchJobRequestV2, nil
+	}
+	if forceVersioned {
+		return ContentTypeBatchJobRequestV1, nil
+	}
+	// Preserve the established v1 application/json wire path for existing callers.
+	return "", nil
+}
+
 // LauncherOptions configures how SAS Viya Batch launches a job.
 type LauncherOptions struct {
 	BatchContextID    string `json:"batchContextId"`
@@ -110,19 +208,138 @@ type LauncherOptions struct {
 	WorkloadQueueName string `json:"workloadQueueName"`
 }
 
+// SubmissionOutcome reports whether a create/submit request was accepted,
+// explicitly rejected, or could not be confirmed.
+type SubmissionOutcome string
+
+const (
+	// SubmissionSucceeded means the server returned a created resource with an ID.
+	SubmissionSucceeded SubmissionOutcome = "succeeded"
+	// SubmissionRejected means the server explicitly rejected the request (4xx).
+	SubmissionRejected SubmissionOutcome = "rejected"
+	// SubmissionUnknown means the request may or may not have been applied. Callers
+	// must not assume the operation did not happen and must not blindly retry it.
+	SubmissionUnknown SubmissionOutcome = "unknown"
+	// SubmissionNotSent means local validation failed before any request was sent.
+	SubmissionNotSent SubmissionOutcome = "not_sent"
+)
+
+// BatchJobReceipt records the verifiable result of one Batch job creation call.
+// A missing or ambiguous response yields SubmissionUnknown rather than implying
+// that the job was not created; submission is not guaranteed to be idempotent.
+type BatchJobReceipt struct {
+	Outcome            SubmissionOutcome
+	JobID              string
+	Location           string
+	RequestID          string
+	StatusCode         int
+	RequestContentType string
+	Job                BatchJob
+}
+
 // CreateBatchJob submits a SAS Viya Batch job.
 //
 // req.FileSetID should identify a file set that contains the SAS program named
 // by req.SASProgramName and any related input files.
+//
+// For version 1 requests this method preserves the existing application/json
+// request media type. For version 2 requests it sends
+// ContentTypeBatchJobRequestV2. Use CreateBatchJobVersioned to always send the
+// explicit versioned request media type. A submission is never retried
+// automatically.
 func (c *Client) CreateBatchJob(ctx context.Context, req SubmitBatchJobRequest) (resp BatchJob, err error) {
-	_, err = c.do(ctx, "CreateBatchJob", apiCall{
-		method: http.MethodPost,
-		path:   "/batch/jobs",
-		accept: AcceptBatchJob,
-		body:   req,
-		result: &resp,
-	})
+	resp, _, err = c.createBatchJob(ctx, "CreateBatchJob", req, false)
 	return resp, err
+}
+
+// CreateBatchJobVersioned submits a SAS Viya Batch job with an explicit
+// versioned request media type:
+// ContentTypeBatchJobRequestV1 or ContentTypeBatchJobRequestV2.
+func (c *Client) CreateBatchJobVersioned(ctx context.Context, req SubmitBatchJobRequest) (resp BatchJob, err error) {
+	resp, _, err = c.createBatchJob(ctx, "CreateBatchJobVersioned", req, true)
+	return resp, err
+}
+
+func (c *Client) createBatchJob(ctx context.Context, operation string, req SubmitBatchJobRequest, forceVersioned bool) (BatchJob, *rest.Response, error) {
+	var resp BatchJob
+	contentType, err := req.requestContentType(forceVersioned)
+	if err != nil {
+		return resp, nil, fmt.Errorf("viya: %s: %w", operation, err)
+	}
+	httpResp, err := c.do(ctx, operation, apiCall{
+		method:      http.MethodPost,
+		path:        "/batch/jobs",
+		accept:      AcceptBatchJob,
+		body:        req,
+		contentType: contentType,
+		result:      &resp,
+		noRetry:     true,
+	})
+	if err != nil {
+		return resp, httpResp, err
+	}
+	return resp, httpResp, nil
+}
+
+// CreateBatchJobWithReceipt submits a SAS Viya Batch job using an explicit
+// versioned request media type and returns a typed receipt that distinguishes
+// success, explicit rejection, and an unknown result. It never retries the POST.
+func (c *Client) CreateBatchJobWithReceipt(ctx context.Context, req SubmitBatchJobRequest) (receipt BatchJobReceipt, err error) {
+	receipt.Outcome = SubmissionNotSent
+	contentType, validationErr := req.requestContentType(true)
+	if validationErr != nil {
+		return receipt, fmt.Errorf("viya: CreateBatchJobWithReceipt: %w", validationErr)
+	}
+	receipt.RequestContentType = contentType
+
+	var job BatchJob
+	httpResp, callErr := c.do(ctx, "CreateBatchJobWithReceipt", apiCall{
+		method:      http.MethodPost,
+		path:        "/batch/jobs",
+		accept:      AcceptBatchJob,
+		body:        req,
+		contentType: contentType,
+		result:      &job,
+		noRetry:     true,
+	})
+	if callErr != nil {
+		if apiErr, ok := AsAPIError(callErr); ok {
+			receipt.StatusCode = apiErr.StatusCode
+			receipt.RequestID = apiErr.RequestID
+			if apiErr.StatusCode >= http.StatusBadRequest && apiErr.StatusCode < http.StatusInternalServerError {
+				receipt.Outcome = SubmissionRejected
+			} else {
+				receipt.Outcome = SubmissionUnknown
+			}
+		} else {
+			receipt.Outcome = SubmissionUnknown
+		}
+		return receipt, callErr
+	}
+	if httpResp != nil {
+		receipt.StatusCode = httpResp.StatusCode()
+		receipt.RequestID = responseRequestID(httpResp.Header())
+		receipt.Location = validatedReceiptLocation(c, httpResp.Header().Get("Location"))
+	}
+	receipt.Job = job
+	receipt.JobID = job.ID
+	if strings.TrimSpace(job.ID) == "" {
+		receipt.Outcome = SubmissionUnknown
+		return receipt, fmt.Errorf("viya: CreateBatchJobWithReceipt: HTTP %d response did not include the created job ID", receipt.StatusCode)
+	}
+	receipt.Outcome = SubmissionSucceeded
+	return receipt, nil
+}
+
+func validatedReceiptLocation(c *Client, location string) string {
+	location = strings.TrimSpace(location)
+	if location == "" {
+		return ""
+	}
+	if _, err := c.Resolve(location); err != nil {
+		return ""
+	}
+	return location
 }
 
 // DeleteBatchJob deletes a SAS Viya Batch job.

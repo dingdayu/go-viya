@@ -73,9 +73,22 @@ func (e *APIError) spanError() error {
 }
 
 // Is reports whether target matches the error. A 401 response matches
-// ErrViyaAuthFailed so callers can keep one authentication check.
+// ErrViyaAuthFailed so callers can keep one authentication check. HTTP 405,
+// 406, 415, and 501 match ErrUnsupported.
 func (e *APIError) Is(target error) bool {
-	return target == ErrViyaAuthFailed && e != nil && e.StatusCode == http.StatusUnauthorized
+	if e == nil {
+		return false
+	}
+	if target == ErrViyaAuthFailed && e.StatusCode == http.StatusUnauthorized {
+		return true
+	}
+	if target == ErrUnsupported {
+		switch e.StatusCode {
+		case http.StatusMethodNotAllowed, http.StatusNotAcceptable, http.StatusUnsupportedMediaType, http.StatusNotImplemented:
+			return true
+		}
+	}
+	return false
 }
 
 // AsAPIError extracts an *APIError from err.
@@ -102,6 +115,10 @@ func IsForbidden(err error) bool { return statusCodeIs(err, http.StatusForbidden
 // IsRateLimited reports whether err is an HTTP 429 response.
 func IsRateLimited(err error) bool { return statusCodeIs(err, http.StatusTooManyRequests) }
 
+// IsUnsupported reports whether err indicates that the operation or media type
+// is not supported by the deployment (HTTP 405, 406, 415, or 501).
+func IsUnsupported(err error) bool { return errors.Is(err, ErrUnsupported) }
+
 // IsServerError reports whether err is an HTTP 5xx response.
 func IsServerError(err error) bool {
 	apiErr, ok := AsAPIError(err)
@@ -121,7 +138,7 @@ func newAPIError(operation string, resp *rest.Response) *APIError {
 	apiErr := &APIError{
 		Operation:  operation,
 		StatusCode: resp.StatusCode(),
-		RequestID:  firstHeader(resp.Header(), "X-Request-ID", "X-SAS-Request-ID", "SAS-Request-ID"),
+		RequestID:  responseRequestID(resp.Header()),
 		RetryAfter: parseRetryAfter(resp.Header().Get("Retry-After")),
 	}
 	body := resp.Bytes()
@@ -171,6 +188,10 @@ func (e *APIError) populateFromBody(body []byte) {
 	if len(e.Message) > 512 {
 		e.Message = e.Message[:512]
 	}
+}
+
+func responseRequestID(header http.Header) string {
+	return firstHeader(header, "X-Request-ID", "X-SAS-Request-ID", "SAS-Request-ID")
 }
 
 func firstHeader(header http.Header, names ...string) string {

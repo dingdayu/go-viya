@@ -53,6 +53,7 @@ type apiCall struct {
 	multipart   *multipartUpload
 	rawBody     bool
 	noRedirect  bool
+	noRetry     bool
 }
 
 type multipartUpload struct {
@@ -81,6 +82,7 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*rest.Re
 		Query:       in.query,
 		RawBody:     in.rawBody,
 		NoRedirect:  in.noRedirect,
+		NoRetry:     in.noRetry,
 	}
 	if in.multipart != nil {
 		req.Multipart = &rest.Multipart{

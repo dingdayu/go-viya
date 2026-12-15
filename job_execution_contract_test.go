@@ -1,6 +1,7 @@
 package viya
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -141,4 +142,65 @@ func TestGetJobExecutionJobLogInfoClassifiesMissingAndPermission(t *testing.T) {
 	if info.Available || !strings.Contains(strings.ToLower(info.Reason), "no longer available") {
 		t.Fatalf("info = %#v, want unavailable reason", info)
 	}
+}
+
+func TestSubmitJobExecutionCodeWithReceipt(t *testing.T) {
+	t.Parallel()
+	t.Run("success", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if got, want := r.Method, http.MethodPost; got != want {
+				t.Fatalf("method = %q", got)
+			}
+			if got, want := r.URL.Path, "/jobExecution/jobs"; got != want {
+				t.Fatalf("path = %q", got)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Location", "/jobExecution/jobs/job-1")
+			w.Header().Set("X-Request-ID", "req-jes")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"job-1","state":"pending"}`))
+		}))
+		defer server.Close()
+		base, _ := url.Parse(server.URL)
+		client, err := New(WithBaseURL(base))
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipt, err := client.SubmitJobExecutionCodeWithReceipt(context.Background(), SubmitJobExecutionCodeRequest{Code: "proc options; run;"})
+		if err != nil {
+			t.Fatalf("SubmitJobExecutionCodeWithReceipt() error = %v", err)
+		}
+		if receipt.Outcome != SubmissionSucceeded || receipt.JobID != "job-1" || receipt.Location != "/jobExecution/jobs/job-1" || receipt.RequestID != "req-jes" {
+			t.Fatalf("receipt = %+v", receipt)
+		}
+	})
+
+	t.Run("rejected and unknown", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			status int
+			body   string
+			want   SubmissionOutcome
+		}{
+			{http.StatusBadRequest, `{"message":"bad code"}`, SubmissionRejected},
+			{http.StatusServiceUnavailable, `{"message":"unavailable"}`, SubmissionUnknown},
+		} {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", AcceptSASError)
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			base, _ := url.Parse(server.URL)
+			client, err := New(WithBaseURL(base))
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt, err := client.SubmitJobExecutionCodeWithReceipt(context.Background(), SubmitJobExecutionCodeRequest{Code: "x"})
+			server.Close()
+			if err == nil || receipt.Outcome != tc.want || receipt.StatusCode != tc.status {
+				t.Fatalf("status %d: receipt = %+v, err = %v, want outcome %s", tc.status, receipt, err, tc.want)
+			}
+		}
+	})
 }

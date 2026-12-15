@@ -13,15 +13,23 @@ const (
 	// Combined Accept header values.
 	AcceptJSONError  = AcceptJSON + ", " + AcceptSASError
 	AcceptOctetError = AcceptOctetStream + ", " + AcceptSASError
+	AcceptAnyError   = "*/*, " + AcceptSASError
 	AcceptTextError  = AcceptTextPlain + ", " + AcceptSASError
 	AcceptErrorOnly  = AcceptSASError
 	AcceptCollection = AcceptJSON + ", application/vnd.sas.collection+json;version=2, " + AcceptSASError
 	AcceptJobExecLog = AcceptTextPlain + ", " + AcceptOctetStream + ", " + AcceptSASError
 
 	// Compute API Accept headers.
-	AcceptComputeContext = AcceptJSON + ", application/vnd.sas.compute.context+json, " + AcceptSASError
-	AcceptComputeSession = AcceptJSON + ", application/vnd.sas.compute.session+json, " + AcceptSASError
-	AcceptComputeJob     = AcceptJSON + ", application/vnd.sas.compute.job+json, " + AcceptSASError
+	AcceptComputeContext        = AcceptJSON + ", application/vnd.sas.compute.context+json, " + AcceptSASError
+	AcceptComputeSession        = AcceptJSON + ", application/vnd.sas.compute.session+json, " + AcceptSASError
+	AcceptComputeJob            = AcceptJSON + ", application/vnd.sas.compute.job+json, " + AcceptSASError
+	AcceptComputeFileProperties = AcceptJSON + ", application/vnd.sas.compute.file.properties+json, " + AcceptSASError
+	AcceptComputeFileref        = AcceptJSON + ", application/vnd.sas.compute.fileref+json, " + AcceptSASError
+
+	// Batch API request media types for application/vnd.sas.batch.job.request.sas.batch+json.
+	// Version 2 adds logFile, listFile, and outputDir.
+	ContentTypeBatchJobRequestV1 = "application/vnd.sas.batch.job.request.sas.batch+json;version=1"
+	ContentTypeBatchJobRequestV2 = "application/vnd.sas.batch.job.request.sas.batch+json;version=2"
 
 	// Batch API Accept headers.
 	AcceptBatchContext  = AcceptJSON + ", application/vnd.sas.batch.context+json, " + AcceptSASError

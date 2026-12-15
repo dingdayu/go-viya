@@ -198,6 +198,7 @@ Current implemented areas include:
   - List, create, inspect, and delete batch file sets.
   - List, inspect, download, and upload files in batch file sets.
   - List, create, inspect, delete, cancel, wait for, and retrieve state/output for batch jobs.
+  - Submit versioned v1/v2 requests with explicit Batch media types, local validation, and typed submission receipts; never auto-retry job creation.
   - Send STDIN to running batch jobs.
   - List, inspect, and delete reusable batch servers.
 - Compute:
@@ -205,6 +206,7 @@ Current implemented areas include:
   - List, create, inspect, cancel, and delete compute sessions.
   - List, create, inspect, cancel, delete, and retrieve state for compute jobs.
   - Retrieve compute job log and listing output as collections or plain text.
+  - Read session file/directory properties, fileref metadata, and bounded file/fileref content without a local mount (documented/mock-verified; deployment permissions still apply).
 - CAS:
   - Load CAS library tables to memory.
   - Unload CAS library tables from memory.
@@ -216,6 +218,7 @@ Current implemented areas include:
 - Job Execution:
   - Submit SAS code as an asynchronous Job Execution job.
   - List, inspect, cancel, and retrieve logs for Job Execution jobs.
+  - Read logs with bounded size, media-type/length/byte metadata, and explicit completeness; reject HTML login pages, error documents, partial responses, and truncation.
 - Reports:
   - List Visual Analytics reports.
   - Get report metadata and definition.
@@ -249,6 +252,9 @@ For release notes and commit conventions, see [docs/release.md](docs/release.md)
 For upgrade and migration guidance, see [docs/upgrade.md](docs/upgrade.md).
 For the v1.x compatibility and deprecation policy, see
 [docs/compatibility.md](docs/compatibility.md).
+For the Batch media types/receipts, bounded Job Execution logs, Compute file
+contracts, pagination completeness, and deployment acceptance items, see
+[docs/rest-contracts.md](docs/rest-contracts.md).
 
 ## License
 

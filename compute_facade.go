@@ -13,6 +13,7 @@ type ComputeService struct {
 	Contexts *ComputeContextsService
 	Sessions *ComputeSessionsService
 	Jobs     *ComputeJobsService
+	Files    *ComputeFilesService
 }
 
 func newComputeService(client *Client) *ComputeService {
@@ -20,6 +21,7 @@ func newComputeService(client *Client) *ComputeService {
 	service.Contexts = &ComputeContextsService{c: client}
 	service.Sessions = &ComputeSessionsService{c: client}
 	service.Jobs = &ComputeJobsService{c: client}
+	service.Files = &ComputeFilesService{c: client}
 	return service
 }
 
@@ -141,4 +143,29 @@ func (s *ComputeJobsService) Listing(ctx context.Context, sessionID string, jobI
 // ListingText returns the Compute job listing as plain text.
 func (s *ComputeJobsService) ListingText(ctx context.Context, sessionID string, jobID string) (string, error) {
 	return s.c.GetComputeJobListingText(ctx, sessionID, jobID)
+}
+
+// ComputeFilesService groups read-only Compute session file and fileref operations.
+type ComputeFilesService struct {
+	c *Client
+}
+
+// Properties returns properties for a file or directory in a session.
+func (s *ComputeFilesService) Properties(ctx context.Context, sessionID string, filePath string, opts ...ComputeFilePropertiesOptions) (ComputeFileProperties, error) {
+	return s.c.GetComputeFileProperties(ctx, sessionID, filePath, opts...)
+}
+
+// Fileref returns metadata for an existing fileref without assigning one.
+func (s *ComputeFilesService) Fileref(ctx context.Context, sessionID string, fileref string) (ComputeFileref, error) {
+	return s.c.GetComputeFilerefInfo(ctx, sessionID, fileref)
+}
+
+// FileContent reads a session file with a local byte limit.
+func (s *ComputeFilesService) FileContent(ctx context.Context, sessionID string, filePath string, maxBytes int64) (ComputeFileContent, error) {
+	return s.c.GetComputeFileContentBounded(ctx, sessionID, filePath, maxBytes)
+}
+
+// FilerefContent reads an existing fileref with a local byte limit.
+func (s *ComputeFilesService) FilerefContent(ctx context.Context, sessionID string, fileref string, maxBytes int64) (ComputeFileContent, error) {
+	return s.c.GetComputeFilerefContentBounded(ctx, sessionID, fileref, maxBytes)
 }

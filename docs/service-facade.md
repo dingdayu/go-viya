@@ -31,7 +31,8 @@ Client
 ├── Compute
 │   ├── Contexts
 │   ├── Sessions
-│   └── Jobs
+│   ├── Jobs
+│   └── Files
 ├── CAS
 │   ├── Servers
 │   ├── Libs
@@ -54,18 +55,19 @@ Planned method names:
 | Facade | Methods |
 | --- | --- |
 | `Batch.Contexts` | `List`, `GetByName` |
-| `Batch.Jobs` | `List`, `Get`, `Create`, `Delete`, `Cancel`, `SendInput`, `Output`, `State`, `Wait` |
+| `Batch.Jobs` | `List`, `Get`, `Create`, `CreateVersioned`, `CreateWithReceipt`, `Delete`, `Cancel`, `SendInput`, `Output`, `State`, `Wait` |
 | `Batch.FileSets` | `List`, `Get`, `Create`, `Delete` |
 | `Batch.Files` | `List`, `Get`, `Download`, `DownloadTo`, `Open`, `Upload`, `UploadFromReader` |
 | `Batch.Servers` | `List`, `Get`, `Delete` |
 | `Compute.Contexts` | `List`, `Get` |
 | `Compute.Sessions` | `Create`, `List`, `Get`, `Delete`, `State`, `SetState`, `Cancel` |
 | `Compute.Jobs` | `Create`, `List`, `Get`, `Delete`, `State`, `SetState`, `Cancel`, `Wait`, `Log`, `LogText`, `Listing`, `ListingText` |
+| `Compute.Files` | `Properties`, `Fileref`, `FileContent`, `FilerefContent` |
 | `CAS.Servers` | `List` |
 | `CAS.Libs` | `List`, `Get` |
 | `CAS.Tables` | `List`, `Get`, `Columns`, `Rows`, `Load`, `Unload`, `Promote`, `UploadCSV`, `UploadCSVFromReader` |
 | `Files` | `List`, `Get`, `Upload`, `UploadFromReader`, `Download`, `DownloadTo`, `Open` |
-| `JobExecution` | `List`, `Get`, `Submit`, `Cancel`, `Log` |
+| `JobExecution` | `List`, `Get`, `Submit`, `SubmitWithReceipt`, `Cancel`, `Log`, `LogInfo`, `LogBounded` |
 | `Reports` | `List`, `Get`, `Image` |
 | `Models.Projects` | `List`, `Get`, `Create`, `Run` |
 | `Models.Registered` | `List` |

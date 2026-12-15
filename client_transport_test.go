@@ -169,7 +169,14 @@ func TestWithRetryDoesNotRetryPost(t *testing.T) {
 	}
 	client := NewClient(t.Context(), WithBaseURL(u), WithRetry(2))
 
-	_, err = client.CreateBatchJob(t.Context(), SubmitBatchJobRequest{})
+	_, err = client.CreateBatchJob(t.Context(), SubmitBatchJobRequest{
+		FileSetID:      "fs-1",
+		SASProgramName: "program.sas",
+		Version:        1,
+		LauncherOptions: LauncherOptions{
+			BatchContextID: "context-1",
+		},
+	})
 	if err == nil {
 		t.Fatal("CreateBatchJob() error = nil, want API error")
 	}

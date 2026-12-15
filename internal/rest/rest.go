@@ -56,6 +56,7 @@ type Request struct {
 	Multipart   *Multipart
 	RawBody     bool
 	NoRedirect  bool
+	NoRetry     bool
 }
 
 // Multipart describes a multipart request.
@@ -151,9 +152,14 @@ func New(cfg Config) *Client {
 // Do executes a request.
 func (c *Client) Do(ctx context.Context, in Request) (*Response, error) {
 	rc := c.rc
-	if in.NoRedirect {
+	if in.NoRedirect || in.NoRetry {
 		rc = c.rc.Clone(ctx)
-		rc.SetRedirectPolicy(resty.RedirectNoPolicy())
+		if in.NoRedirect {
+			rc.SetRedirectPolicy(resty.RedirectNoPolicy())
+		}
+		if in.NoRetry {
+			rc.SetRetryCount(0)
+		}
 	}
 	req := rc.R().SetContext(ctx)
 	if in.Accept != "" {
