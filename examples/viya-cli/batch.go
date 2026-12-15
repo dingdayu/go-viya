@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -62,6 +63,7 @@ each other or with Compute sessions.`,
 	addConfigFlags(cmd.PersistentFlags(), &opts.cfg)
 	cmd.AddCommand(newBatchRunCommand(ioStreams, opts))
 	cmd.AddCommand(newBatchSubmitCommand(ioStreams, opts))
+	cmd.AddCommand(newBatchCollectCommand(ioStreams, opts))
 	cmd.AddCommand(newBatchJobsCommand(ioStreams, opts))
 	cmd.AddCommand(newBatchStatusCommand(ioStreams, opts))
 	cmd.AddCommand(newBatchOutputCommand(ioStreams, opts))
@@ -97,18 +99,20 @@ type batchRunOptions struct {
 }
 
 func newBatchRunCommand(ioStreams cliIO, opts *batchOptions) *cobra.Command {
-	runOpts := &batchRunOptions{includeOutput: true, wait: true}
+	runOpts := &batchRunOptions{includeOutput: false, wait: true}
 	cmd := &cobra.Command{
 		Use:   "run",
 		Short: "Upload, submit, wait, and collect one Batch job",
 		Long: `Run one SAS program as a Batch job.
 
 This is the convenience path: it creates a batch file set, uploads the program,
-submits a job, waits for completion, and collects STDOUT/STDERR. The job record
-is kept for audit. The file set is deleted after the job finishes unless
---keep-file-set is set, and is always kept when --wait=false.`,
+submits a job, waits for completion, and optionally collects STDOUT/STDERR with
+--include-output. The job record is kept for audit. The file set is deleted
+after the job finishes unless --keep-file-set is set, and is always kept when
+--wait=false.`,
 		Example: `  viya-cli batch run --file program.sas --context-name "SAS Batch"
-  viya-cli batch run --code "proc options; run;" --context-id ctx-id --keep-file-set -o json`,
+  viya-cli batch run --code "proc options; run;" --context-id ctx-id --keep-file-set -o json
+  viya-cli batch run --file tlf.sas --artifact-dir ./artifacts/tlf-001 --expect-file output/ae.rtf --include-output -o json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runBatch(cmd.Context(), ioStreams, opts, *runOpts)
@@ -132,6 +136,129 @@ is kept for audit. The file set is deleted after the job finishes unless
 	flags.StringArrayVar(&runOpts.expectFiles, "expect-file", nil, "Expected output file name inside the Batch file set (repeatable)")
 	flags.DurationVar(&opts.cfg.PollInterval, "poll-interval", opts.cfg.PollInterval, "Batch job polling interval")
 	return cmd
+}
+
+type batchCollectResult struct {
+	SchemaVersion int               `json:"schemaVersion"`
+	OK            bool              `json:"ok"`
+	JobID         string            `json:"jobId,omitempty"`
+	FileSetID     string            `json:"fileSetId"`
+	ArtifactDir   string            `json:"artifactDir,omitempty"`
+	Deliverables  deliverableBundle `json:"deliverables"`
+	ErrorCode     string            `json:"errorCode,omitempty"`
+	Phase         string            `json:"phase,omitempty"`
+	Error         string            `json:"error,omitempty"`
+}
+
+func newBatchCollectCommand(ioStreams cliIO, opts *batchOptions) *cobra.Command {
+	var fileSetID string
+	var jobID string
+	var artifactDir string
+	var expectFiles []string
+	cmd := &cobra.Command{
+		Use:   "collect",
+		Short: "Collect declared files from an existing Batch file set without resubmitting the job",
+		Long: `Download declared output files from an existing Batch file set and verify
+their bytes. This is the recovery path after a local timeout, a lost terminal
+output, or an interrupted collection: it only reads the file set identified by
+--file-set and never creates or resubmits a Batch job.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := requireFlag("file-set", fileSetID); err != nil {
+				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+			}
+			if err := validateExpectedFiles(expectFiles, artifactDir); err != nil {
+				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+			}
+			if len(expectFiles) == 0 {
+				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, usageErrorf("--expect-file is required for batch collect"))
+			}
+			artifact, err := prepareArtifactDir(artifactDir)
+			if err != nil {
+				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+			}
+			if artifact != nil {
+				defer artifact.Close()
+			}
+			client, ctx, cancel, cfg, err := newConfiguredClientContext(cmd.Context(), opts.cfg)
+			if err != nil {
+				return writeCommandFailure(ioStreams.stdout, cfg.Output, err)
+			}
+			defer cancel()
+			result := batchCollectResult{
+				SchemaVersion: cliResultSchemaVersion,
+				JobID:         jobID,
+				FileSetID:     fileSetID,
+			}
+			if artifact != nil {
+				result.ArtifactDir = artifact.Dir
+			}
+			result.Deliverables = collectBatchDeliverables(context.WithoutCancel(ctx), client, fileSetID, jobID, result.ArtifactDir, expectFiles)
+			result.OK = result.Deliverables.complete()
+			if !result.OK {
+				result.ErrorCode = "deliverables.incomplete"
+				result.Phase = "collect"
+				result.Error = fmt.Sprintf("expected SAS files were not all collected: %d of %d", result.Deliverables.Collected, result.Deliverables.Expected)
+			}
+			if artifact != nil {
+				if writeErr := writeBatchCollectArtifacts(artifact.Dir, result); writeErr != nil {
+					result.OK = false
+					result.ErrorCode = "artifact.failed"
+					result.Phase = "artifacts"
+					result.Error = strings.TrimSpace(result.Error + "; artifacts: " + writeErr.Error())
+				}
+			}
+			if cfg.Output == "json" {
+				if err := writeJSON(ioStreams.stdout, result); err != nil {
+					return err
+				}
+			} else {
+				fmt.Fprintf(ioStreams.stdout, "file set: %s\n", result.FileSetID)
+				fmt.Fprintf(ioStreams.stdout, "deliverables: %s (%d/%d collected)\n", result.Deliverables.Status, result.Deliverables.Collected, result.Deliverables.Expected)
+				if result.Error != "" {
+					fmt.Fprintf(ioStreams.stdout, "error: %s\n", result.Error)
+				}
+			}
+			if result.OK {
+				return nil
+			}
+			return exitError{code: 5}
+		},
+	}
+	cmd.Flags().StringVar(&fileSetID, "file-set", "", "Existing Batch file set ID")
+	cmd.Flags().StringVar(&jobID, "job", "", "Optional Batch job ID that produced the files (recorded, never resubmitted)")
+	cmd.Flags().StringVar(&artifactDir, "artifact-dir", "", "New or empty directory for collected files and result.json")
+	cmd.Flags().StringArrayVar(&expectFiles, "expect-file", nil, "Expected output file name inside the Batch file set (repeatable)")
+	return cmd
+}
+
+func writeBatchCollectArtifacts(dir string, result batchCollectResult) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	resultJSON, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "result.json"), resultJSON, 0o600); err != nil {
+		return err
+	}
+	manifest := map[string]any{
+		"schemaVersion": cliResultSchemaVersion,
+		"kind":          "batch-collect",
+		"createdAt":     time.Now().UTC().Format(time.RFC3339),
+		"jobId":         result.JobID,
+		"fileSetId":     result.FileSetID,
+		"deliverables":  result.Deliverables,
+		"error":         result.Error,
+		"errorCode":     result.ErrorCode,
+		"phase":         result.Phase,
+	}
+	manifestJSON, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "manifest.json"), manifestJSON, 0o600)
 }
 
 func newBatchSubmitCommand(ioStreams cliIO, opts *batchOptions) *cobra.Command {
@@ -169,6 +296,9 @@ func newBatchSubmitCommand(ioStreams cliIO, opts *batchOptions) *cobra.Command {
 
 func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOpts batchRunOptions) error {
 	if err := validateCodeSource(runOpts.code, runOpts.file); err != nil {
+		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{SchemaVersion: cliResultSchemaVersion, Error: err.Error(), ErrorCode: "usage.invalid_input", Phase: "usage", Deliverables: newDeliverableBundle()})
+	}
+	if err := validateExpectedFiles(runOpts.expectFiles, runOpts.artifactDir); err != nil {
 		return writeBatchResult(ioStreams.stdout, opts.cfg.Output, batchRunResult{SchemaVersion: cliResultSchemaVersion, Error: err.Error(), ErrorCode: "usage.invalid_input", Phase: "usage", Deliverables: newDeliverableBundle()})
 	}
 	sasCode, err := readCode(runOpts.code, runOpts.file, ioStreams.stdin)
@@ -218,6 +348,13 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 		QC:            qcSummary{Policy: "batch-return-code", Status: qcNotRun},
 		Deliverables:  newDeliverableBundle(),
 	}
+	if len(runOpts.expectFiles) > 0 {
+		result.Deliverables = deliverableBundle{
+			Status:   "pending",
+			Expected: len(runOpts.expectFiles),
+			Reason:   "expected files are collected only after the job reaches a terminal state",
+		}
+	}
 	contextID, contextName, err := resolveBatchContext(ctx, client, runOpts.contextID, runOpts.contextName)
 	if err != nil {
 		result.Error = err.Error()
@@ -229,6 +366,12 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 	fileSet, err := client.CreateBatchFileSet(ctx, contextID)
 	if err != nil {
 		result.Error = err.Error()
+		return writeBatchResult(ioStreams.stdout, cfg.Output, result)
+	}
+	if strings.TrimSpace(fileSet.ID) == "" {
+		result.Error = "Batch service did not return a file set ID; refusing to submit a job"
+		result.ErrorCode = "submit.missing_file_set_id"
+		result.Phase = "submit"
 		return writeBatchResult(ioStreams.stdout, cfg.Output, result)
 	}
 	result.FileSetID = fileSet.ID
@@ -287,7 +430,13 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 		cleanupFileSet(isTerminalBatchState(result.State))
 		if runOpts.artifactDir != "" {
 			// Rewrite with the final cleanup decision recorded.
-			_, _ = writeBatchArtifacts(runOpts.artifactDir, sasCode, result)
+			if _, rewriteErr := writeBatchArtifacts(runOpts.artifactDir, sasCode, result); rewriteErr != nil {
+				result.ArtifactError = rewriteErr.Error()
+				result.OK = false
+				result.ErrorCode = "artifact.failed"
+				result.Phase = "artifacts"
+				result.Error = strings.TrimSpace(result.Error + "; artifacts: " + rewriteErr.Error())
+			}
 		}
 		return writeBatchResult(ioStreams.stdout, cfg.Output, result)
 	}
@@ -312,6 +461,12 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 		result.Error = err.Error()
 		return finish()
 	}
+	if strings.TrimSpace(job.ID) == "" {
+		result.Error = "Batch service did not return a job ID; this is not a successful submission"
+		result.ErrorCode = "submit.missing_job_id"
+		result.Phase = "submit"
+		return finish()
+	}
 	result.JobID = job.ID
 	result.State = job.State
 	if !runOpts.wait {
@@ -320,6 +475,10 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 		result.OK = true
 		if len(runOpts.expectFiles) > 0 {
 			result.Deliverables = deliverableBundle{Status: "pending", Expected: len(runOpts.expectFiles), Reason: "job was accepted but not completed; expected files are collected only after a terminal state"}
+			result.OK = false
+			result.ErrorCode = "deliverables.incomplete"
+			result.Phase = "collect"
+			result.Error = "expected files were not collected because the job was not waited"
 		}
 		return finish()
 	}
@@ -327,7 +486,7 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 	finalJob, err := client.WaitBatchJobCompleted(ctx, job.ID, cfg.PollInterval)
 	result.State = finalJob.State
 	result.ReturnCode = finalJob.ReturnCode
-	result.ReturnCodeKnown = finalJob.State != ""
+	result.ReturnCodeKnown = finalJob.ReturnCodeKnown
 	if err != nil {
 		result.Error = err.Error()
 		result.Phase = "execute"
@@ -343,7 +502,9 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 		return finish()
 	}
 	if runOpts.includeOutput {
-		output, outputErr := client.GetBatchJobOutput(context.WithoutCancel(ctx), job.ID)
+		outputCtx, cancelOutput := context.WithTimeout(context.Background(), 30*time.Second)
+		output, outputErr := client.GetBatchJobOutput(outputCtx, job.ID)
+		cancelOutput()
 		if outputErr != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("get output: %v", outputErr))
 		} else {
@@ -351,19 +512,26 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 			result.Errors = output.Errors
 		}
 	}
-	result.Status = classifyBatchStatus(finalJob.State, finalJob.ReturnCode)
-	result.QC = evaluateBatchQC(result.Status, finalJob.ReturnCode)
+	result.Status = classifyBatchStatus(finalJob.State, finalJob.ReturnCode, finalJob.ReturnCodeKnown)
+	result.QC = evaluateBatchQC(result.Status, finalJob.ReturnCode, finalJob.ReturnCodeKnown)
 	result.OK = result.Status == statusSucceeded
 	if !result.OK {
 		result.ErrorCode = "execute.failed"
 		result.Phase = "execute"
-		if finalJob.State == "completed" {
+		switch {
+		case finalJob.State == "completed" && !finalJob.ReturnCodeKnown:
+			result.Error = "batch job completed but did not report returnCode; success cannot be asserted"
+			result.ErrorCode = "evidence.incomplete"
+			result.Phase = "collect"
+		case finalJob.State == "completed":
 			result.Error = fmt.Sprintf("batch job completed with non-zero return code %d", finalJob.ReturnCode)
-		} else {
+		default:
 			result.Error = fmt.Sprintf("batch job finished with state %q", finalJob.State)
 		}
 	}
-	result.Deliverables = collectBatchDeliverables(context.WithoutCancel(ctx), client, fileSet.ID, job.ID, runOpts.artifactDir, runOpts.expectFiles)
+	deliverableCtx, cancelDeliverables := context.WithTimeout(context.Background(), 2*time.Minute)
+	result.Deliverables = collectBatchDeliverables(deliverableCtx, client, fileSet.ID, job.ID, runOpts.artifactDir, runOpts.expectFiles)
+	cancelDeliverables()
 	if result.Deliverables.Expected > 0 && !result.Deliverables.complete() {
 		result.OK = false
 		result.ErrorCode = "deliverables.incomplete"
@@ -378,9 +546,12 @@ func runBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, runOp
 	return finish()
 }
 
-func classifyBatchStatus(state string, returnCode int) string {
+func classifyBatchStatus(state string, returnCode int, returnCodeKnown bool) string {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "completed":
+		if !returnCodeKnown {
+			return statusUnknown
+		}
 		if returnCode != 0 {
 			return statusFailed
 		}
@@ -389,6 +560,8 @@ func classifyBatchStatus(state string, returnCode int) string {
 		return statusFailed
 	case "canceled", "cancelled":
 		return statusCanceled
+	case "timedout", "timed_out":
+		return statusTimedOut
 	case "pending", "running", "submitted", "accepted":
 		return statusAccepted
 	default:
@@ -396,17 +569,25 @@ func classifyBatchStatus(state string, returnCode int) string {
 	}
 }
 
-func evaluateBatchQC(status string, returnCode int) qcSummary {
+func evaluateBatchQC(status string, returnCode int, returnCodeKnown bool) qcSummary {
 	summary := qcSummary{Policy: "batch-return-code", Status: qcPassed}
 	switch status {
 	case statusSucceeded:
 		return summary
 	case statusFailed:
 		summary.Status = qcFailed
-		summary.Messages = append(summary.Messages, fmt.Sprintf("batch return code is %d", returnCode))
+		if returnCodeKnown {
+			summary.Messages = append(summary.Messages, fmt.Sprintf("batch return code is %d", returnCode))
+		} else {
+			summary.Messages = append(summary.Messages, "batch job reported a failure state")
+		}
 	default:
 		summary.Status = qcIncomplete
-		summary.Messages = append(summary.Messages, "batch job did not reach a verified successful terminal state")
+		if !returnCodeKnown && strings.EqualFold(strings.TrimSpace(status), statusUnknown) {
+			summary.Messages = append(summary.Messages, "batch job did not report a return code; success cannot be inferred from state alone")
+		} else {
+			summary.Messages = append(summary.Messages, "batch job did not reach a verified successful terminal state")
+		}
 	}
 	return summary
 }
@@ -461,6 +642,12 @@ func submitBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, ru
 		result.Error = err.Error()
 		return writeBatchResult(ioStreams.stdout, cfg.Output, result)
 	}
+	if strings.TrimSpace(job.ID) == "" {
+		result.Error = "Batch service did not return a job ID; this is not a successful submission"
+		result.ErrorCode = "submit.missing_job_id"
+		result.Phase = "submit"
+		return writeBatchResult(ioStreams.stdout, cfg.Output, result)
+	}
 	result.JobID = job.ID
 	result.State = job.State
 	if !runOpts.wait {
@@ -473,16 +660,24 @@ func submitBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, ru
 	finalJob, err := client.WaitBatchJobCompleted(ctx, job.ID, cfg.PollInterval)
 	result.State = finalJob.State
 	result.ReturnCode = finalJob.ReturnCode
-	result.ReturnCodeKnown = finalJob.State != ""
+	result.ReturnCodeKnown = finalJob.ReturnCodeKnown
 	if err != nil {
 		result.Error = err.Error()
 		result.Phase = "execute"
 		result.ErrorCode = "execute.wait_failed"
-		result.Status = statusUnknown
+		if ctx.Err() == context.DeadlineExceeded {
+			result.Status = statusTimedOut
+		} else if ctx.Err() != nil {
+			result.Status = statusCanceled
+		} else {
+			result.Status = statusUnknown
+		}
 		return writeBatchResult(ioStreams.stdout, cfg.Output, result)
 	}
 	if runOpts.includeOutput {
-		output, outputErr := client.GetBatchJobOutput(context.WithoutCancel(ctx), job.ID)
+		outputCtx, cancelOutput := context.WithTimeout(context.Background(), 30*time.Second)
+		output, outputErr := client.GetBatchJobOutput(outputCtx, job.ID)
+		cancelOutput()
 		if outputErr != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("get output: %v", outputErr))
 		} else {
@@ -490,15 +685,20 @@ func submitBatch(parent context.Context, ioStreams cliIO, opts *batchOptions, ru
 			result.Errors = output.Errors
 		}
 	}
-	result.Status = classifyBatchStatus(finalJob.State, finalJob.ReturnCode)
-	result.QC = evaluateBatchQC(result.Status, finalJob.ReturnCode)
+	result.Status = classifyBatchStatus(finalJob.State, finalJob.ReturnCode, finalJob.ReturnCodeKnown)
+	result.QC = evaluateBatchQC(result.Status, finalJob.ReturnCode, finalJob.ReturnCodeKnown)
 	result.OK = result.Status == statusSucceeded
 	if !result.OK {
 		result.ErrorCode = "execute.failed"
 		result.Phase = "execute"
-		if finalJob.State == "completed" {
+		switch {
+		case finalJob.State == "completed" && !finalJob.ReturnCodeKnown:
+			result.Error = "batch job completed but did not report returnCode; success cannot be asserted"
+			result.ErrorCode = "evidence.incomplete"
+			result.Phase = "collect"
+		case finalJob.State == "completed":
 			result.Error = fmt.Sprintf("batch job completed with non-zero return code %d", finalJob.ReturnCode)
-		} else {
+		default:
 			result.Error = fmt.Sprintf("batch job finished with state %q", finalJob.State)
 		}
 	}
@@ -896,7 +1096,20 @@ func writeBatchResult(w io.Writer, output string, result batchRunResult) error {
 		return err
 	}
 	if !result.OK {
-		return exitError{code: 1}
+		code := exitCodeFor(result.Phase)
+		switch {
+		case result.ErrorCode == "auth.failed":
+			code = 3
+		case strings.HasPrefix(result.ErrorCode, "artifact."):
+			code = 5
+		case strings.HasPrefix(result.ErrorCode, "deliverables."):
+			code = 5
+		case result.ErrorCode == "evidence.incomplete":
+			code = 5
+		case result.ErrorCode == "usage.invalid_input", result.ErrorCode == "usage.read_input", result.ErrorCode == "usage.empty_input":
+			code = 2
+		}
+		return exitError{code: code}
 	}
 	return nil
 }

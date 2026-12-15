@@ -106,7 +106,7 @@ func collectBatchDeliverables(ctx context.Context, client *viya.Client, fileSetI
 			bundle.Status = deliverableIncomplete
 			continue
 		}
-		if err := os.WriteFile(target, content, 0o600); err != nil {
+		if err := writeFileExclusive(target, content, 0o600); err != nil {
 			entry.Status = deliverableUnreadable
 			entry.Error = err.Error()
 			bundle.Files = append(bundle.Files, entry)
@@ -134,8 +134,35 @@ func validateDeliverableName(name string) error {
 	if name == "" {
 		return fmt.Errorf("expected file name is empty")
 	}
-	if filepath.IsAbs(name) || strings.HasPrefix(name, "../") || strings.Contains(name, "/../") {
+	if filepath.IsAbs(name) {
 		return fmt.Errorf("expected file %q must be a relative name inside the Batch file set", name)
+	}
+	cleaned := filepath.Clean(name)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("expected file %q must be a relative name inside the Batch file set", name)
+	}
+	return nil
+}
+
+// validateExpectedFiles rejects a collection request that has no destination or
+// contains duplicate/invalid names before any remote job is submitted.
+func validateExpectedFiles(names []string, artifactDir string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	if strings.TrimSpace(artifactDir) == "" {
+		return usageErrorf("--expect-file requires --artifact-dir so collected files have a new, verified destination")
+	}
+	seen := map[string]struct{}{}
+	for _, name := range names {
+		if err := validateDeliverableName(name); err != nil {
+			return usageError{err: err}
+		}
+		cleaned := filepath.ToSlash(filepath.Clean(name))
+		if _, ok := seen[cleaned]; ok {
+			return usageErrorf("expected file %q is declared more than once", name)
+		}
+		seen[cleaned] = struct{}{}
 	}
 	return nil
 }

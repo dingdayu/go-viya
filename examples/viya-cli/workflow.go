@@ -260,7 +260,7 @@ the workflow runs.`,
 			}
 			doc, err := loadWorkflowDocument(file)
 			if err != nil {
-				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, usageError{err: err})
 			}
 			userConfig, err := loadWorkflowUserConfig(opts.cfg, opts.userConfigFile)
 			if err != nil {
@@ -329,6 +329,14 @@ func checkWorkflowDocument(doc workflowDocument, _ workflowUserConfig) []workflo
 				issues = append(issues, workflowCheckIssue{Severity: "error", Step: name, Message: fmt.Sprintf("%s output %s conflicts with step %s", label, path, other)})
 				continue
 			}
+			if info, statErr := os.Stat(resolved); statErr == nil {
+				if info.IsDir() {
+					issues = append(issues, workflowCheckIssue{Severity: "error", Step: name, Message: fmt.Sprintf("%s output %s is an existing directory", label, path)})
+				} else {
+					issues = append(issues, workflowCheckIssue{Severity: "error", Step: name, Message: fmt.Sprintf("%s output %s already exists; workflow outputs are never overwritten", label, path)})
+				}
+				continue
+			}
 			outputs[resolved] = name
 		}
 	}
@@ -385,7 +393,7 @@ func newWorkflowValidateCommand(ioStreams cliIO, opts *workflowOptions) *cobra.C
 			}
 			doc, err := loadWorkflowDocument(file)
 			if err != nil {
-				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, err)
+				return writeCommandFailure(ioStreams.stdout, opts.cfg.Output, usageError{err: err})
 			}
 			message := fmt.Sprintf("workflow %q is valid", doc.Config.Name)
 			if doc.Config.Name == "" {
@@ -401,12 +409,14 @@ func newWorkflowValidateCommand(ioStreams cliIO, opts *workflowOptions) *cobra.C
 func runWorkflow(parent context.Context, ioStreams cliIO, opts workflowOptions, file string, overrides workflowFlagOverrides) (workflowRunResult, error) {
 	doc, err := loadWorkflowDocument(file)
 	if err != nil {
-		return workflowRunResult{Error: err.Error()}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{Error: err.Error()})
+		failure := workflowRunResult{SchemaVersion: cliResultSchemaVersion, Error: err.Error(), ErrorCode: "usage.invalid_workflow", Phase: "usage"}
+		return failure, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, failure)
 	}
 
 	qcPolicy, err := normalizeQCPolicy(opts.qcPolicy, opts.failOnWarning)
 	if err != nil {
-		return workflowRunResult{Error: err.Error()}, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, workflowRunResult{Error: err.Error()})
+		failure := workflowRunResult{SchemaVersion: cliResultSchemaVersion, Error: err.Error(), ErrorCode: "usage.invalid_qc_policy", Phase: "usage"}
+		return failure, writeWorkflowFailure(ioStreams.stdout, opts.cfg.Output, failure)
 	}
 	opts.qcPolicy = qcPolicy
 
@@ -537,6 +547,9 @@ func runWorkflow(parent context.Context, ioStreams cliIO, opts workflowOptions, 
 		// of deleting state that may still be in use.
 		registry.keepAll("local wait stopped; remote jobs may still be running")
 		result.Warnings = append(result.Warnings, "local wait stopped; workflow sessions were kept because remote jobs may still be running")
+	} else if runErr != nil && workflowHasUnfinishedWork(result.Steps) {
+		registry.keepAll("a workflow step did not reach a verified terminal state")
+		result.Warnings = append(result.Warnings, "workflow sessions were kept because at least one step has no verified terminal state; query the step/job IDs before reclaiming them")
 	}
 
 	// Reclaim every session this run created before writing the result so the
@@ -555,6 +568,19 @@ func runWorkflow(parent context.Context, ioStreams cliIO, opts workflowOptions, 
 	}
 	result.Status = aggregateWorkflowStatus(result.Steps)
 	result.QC = aggregateWorkflowQC(result.Steps)
+	if result.QC.Status == qcFailed || result.QC.Status == qcIncomplete {
+		result.OK = false
+		if result.ErrorCode == "" || result.ErrorCode == "workflow.step_failed" {
+			if result.QC.Status == qcFailed {
+				result.ErrorCode = "qc.failed"
+				result.Phase = "qc"
+			} else {
+				result.ErrorCode = "qc.incomplete"
+				result.Phase = "qc"
+			}
+			result.Error = "workflow QC is " + result.QC.Status + "; success cannot be asserted"
+		}
+	}
 	if len(doc.Config.Outputs) > 0 {
 		result.Deliverables = deliverableBundle{
 			Status:   deliverableUnsupported,
@@ -565,8 +591,22 @@ func runWorkflow(parent context.Context, ioStreams cliIO, opts workflowOptions, 
 			result.Deliverables.Files = append(result.Deliverables.Files, deliverableFile{Name: name, Required: true, Status: deliverableUnsupported, Source: "workflow-declaration", Error: result.Deliverables.Reason})
 		}
 		result.Warnings = append(result.Warnings, "workflow declared outputs but the Compute/workflow collection channel is not verified; no output files were claimed as collected")
+		result.OK = false
+		result.ErrorCode = "deliverables.incomplete"
+		result.Phase = "collect"
+		result.Error = "workflow declared required outputs but they could not be collected on this deployment"
 	} else {
 		result.Deliverables = newDeliverableBundle()
+	}
+	switch result.Status {
+	case statusSucceeded, statusWarning:
+	default:
+		if result.OK {
+			result.OK = false
+			result.ErrorCode = "evidence.incomplete"
+			result.Phase = "collect"
+			result.Error = fmt.Sprintf("workflow status is %q; success cannot be asserted", result.Status)
+		}
 	}
 	if result.Status == statusFailed && result.Error == "" {
 		result.OK = false
@@ -643,6 +683,9 @@ func (r *workflowSessionRegistry) create(ctx context.Context, contextID string, 
 	if err != nil {
 		return workflowSessionInfo{}, err
 	}
+	if strings.TrimSpace(session.ID) == "" {
+		return workflowSessionInfo{}, fmt.Errorf("Compute service did not return a session ID for %q", name)
+	}
 	info := workflowSessionInfo{ID: session.ID, Name: session.Name, Role: role, Kept: r.keep}
 	if info.Name == "" {
 		info.Name = name
@@ -674,14 +717,14 @@ func (r *workflowSessionRegistry) cleanup() []string {
 	r.mu.Unlock()
 
 	var warnings []string
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cleanupCancel()
 	for i := range sessions {
 		info := &sessions[i]
 		if info.External || info.Kept || info.Deleted {
 			continue
 		}
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		err := r.client.DeleteComputeSession(cleanupCtx, info.ID)
-		cleanupCancel()
 		if err != nil {
 			info.Error = err.Error()
 			warnings = append(warnings, fmt.Sprintf("delete session %s: %v", info.ID, err))
@@ -690,6 +733,25 @@ func (r *workflowSessionRegistry) cleanup() []string {
 		info.Deleted = true
 	}
 	return warnings
+}
+
+// workflowHasUnfinishedWork reports whether any step never reached a verified
+// terminal state. Such sessions must be kept because remote work may continue.
+func workflowHasUnfinishedWork(nodes []workflowNodeResult) bool {
+	for _, node := range nodes {
+		if node.Kind == "parallel" {
+			if workflowHasUnfinishedWork(node.Children) {
+				return true
+			}
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(node.State)) {
+		case "completed", "failed", "error", "canceled", "cancelled", "timedout", "timed_out", "warning":
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 func workflowSessionEnvironment(userConfig workflowUserConfig) *viya.ComputeEnvironment {
@@ -787,24 +849,35 @@ func runComputeJob(ctx context.Context, client *viya.Client, sessionID string, r
 		result.Status = classifyComputeStatus(state, nil, evidencePart{Status: evidenceMissing})
 		return result, err
 	}
-	if jobInfo, infoErr := client.GetComputeJobInfo(context.WithoutCancel(ctx), sessionID, job.ID); infoErr == nil {
-		result.JobConditionKnown = true
-		result.JobConditionCode = jobInfo.JobConditionCode
-		code := jobInfo.JobConditionCode
-		result.SYSCC = &code
+	infoCtx, cancelInfo := context.WithTimeout(context.Background(), 30*time.Second)
+	jobInfo, infoErr := client.GetComputeJobInfo(infoCtx, sessionID, job.ID)
+	cancelInfo()
+	if infoErr == nil {
+		if jobInfo.JobConditionKnown {
+			result.JobConditionKnown = true
+			result.JobConditionCode = jobInfo.JobConditionCode
+			code := jobInfo.JobConditionCode
+			result.SYSCC = &code
+		} else {
+			result.Warnings = append(result.Warnings, "jobConditionCode is absent from the Compute job response; SYSCC is unknown, not zero")
+		}
 	} else {
 		result.Warnings = append(result.Warnings, "job condition code (SYSCC) is unknown: "+infoErr.Error())
 	}
+	var collectedDiagnostics []sasDiagnostic
 	if opts.IncludeOutput {
-		evidence, logText, listingText, warnings := collectComputeEvidence(context.WithoutCancel(ctx), client, sessionID, job.ID, true, true)
+		evidenceCtx, cancelEvidence := context.WithTimeout(context.Background(), 2*time.Minute)
+		evidence, logText, listingText, diagnostics, warnings := collectComputeEvidence(evidenceCtx, client, sessionID, job.ID, true, true)
+		cancelEvidence()
 		result.Evidence = evidence
 		result.Log = logText
 		result.Listing = listingText
+		collectedDiagnostics = diagnostics
 		result.Warnings = append(result.Warnings, warnings...)
 	} else {
 		result.Evidence = evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)}
 	}
-	result.Diagnostics = parseSASDiagnostics(result.Log, opts.IncludeNotes)
+	result.Diagnostics = mergeDiagnostics(collectedDiagnostics, parseSASDiagnostics(result.Log, opts.IncludeNotes), opts.IncludeNotes)
 	result.Status = classifyComputeStatus(result.State, result.Diagnostics, result.Evidence.Log)
 	applyComputeJobSYSCC(&result)
 	policy := opts.QCPolicy
@@ -812,6 +885,7 @@ func runComputeJob(ctx context.Context, client *viya.Client, sessionID string, r
 		policy = qcPolicyErrors
 	}
 	result.QC = evaluateQC(policy, result.Diagnostics, result.Evidence.Log)
+	applyComputeJobSYSCCQC(&result, policy)
 	if result.QC.Status == qcFailed || (result.Status != statusSucceeded && result.Status != statusWarning) {
 		if result.Status == statusWarning {
 			result.Warnings = append(result.Warnings, "SAS log contains warnings")
@@ -831,6 +905,18 @@ func applyComputeJobSYSCC(result *computeJobResult) {
 	case *result.SYSCC == 1 && result.Status == statusSucceeded:
 		result.Status = statusWarning
 	}
+}
+
+func applyComputeJobSYSCCQC(result *computeJobResult, policy string) {
+	if policy != qcPolicyStrict || result.JobConditionKnown {
+		return
+	}
+	if result.QC.Status == qcFailed {
+		result.QC.Messages = append(result.QC.Messages, "strict QC requires a reported jobConditionCode; SYSCC is unknown")
+		return
+	}
+	result.QC.Status = qcFailed
+	result.QC.Messages = append(result.QC.Messages, "strict QC requires a reported jobConditionCode; SYSCC is unknown, not zero")
 }
 
 type workflowRunner struct {
@@ -1032,27 +1118,34 @@ func (r workflowRunner) runStep(ctx context.Context, step workflowStep, sessionI
 		stepResult.Error = err.Error()
 		return stepResult, err
 	}
-	if result.State != "completed" {
-		err = fmt.Errorf("compute job finished with state %q", result.State)
-		stepResult.Error = err.Error()
-		return stepResult, err
-	}
 
-	if step.Log != "" && result.Log != "" {
+	if step.Log != "" {
+		if result.Evidence.Log.Status != evidenceComplete || result.Log == "" {
+			err = fmt.Errorf("declared log artifact %s was not collected: log evidence is %s", step.Log, result.Evidence.Log.Status)
+			stepResult.Error = err.Error()
+			return stepResult, err
+		}
 		logPath, writeErr := writeWorkflowArtifactWithin(r.doc.Dir, step.Log, result.Log)
 		if writeErr != nil {
 			stepResult.Warnings = append(stepResult.Warnings, fmt.Sprintf("write log: %v", writeErr))
-		} else {
-			stepResult.LogPath = logPath
+			stepResult.Error = writeErr.Error()
+			return stepResult, writeErr
 		}
+		stepResult.LogPath = logPath
 	}
-	if step.Listing != "" && result.Listing != "" {
+	if step.Listing != "" {
+		if result.Evidence.Listing.Status != evidenceComplete || result.Listing == "" {
+			err = fmt.Errorf("declared listing artifact %s was not collected: listing evidence is %s", step.Listing, result.Evidence.Listing.Status)
+			stepResult.Error = err.Error()
+			return stepResult, err
+		}
 		listingPath, writeErr := writeWorkflowArtifactWithin(r.doc.Dir, step.Listing, result.Listing)
 		if writeErr != nil {
 			stepResult.Warnings = append(stepResult.Warnings, fmt.Sprintf("write listing: %v", writeErr))
-		} else {
-			stepResult.ListingPath = listingPath
+			stepResult.Error = writeErr.Error()
+			return stepResult, writeErr
 		}
+		stepResult.ListingPath = listingPath
 	}
 	return stepResult, nil
 }
@@ -1921,7 +2014,7 @@ func writeWorkflowArtifactWithin(root, path string, content string) (string, err
 	if err := os.MkdirAll(filepath.Dir(resolved), 0o700); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(resolved, []byte(content), 0o600); err != nil {
+	if err := writeFileExclusive(resolved, []byte(content), 0o600); err != nil {
 		return "", err
 	}
 	return resolved, nil
@@ -1949,45 +2042,95 @@ func artifactRunID(artifact *artifactSession) string {
 }
 
 func aggregateWorkflowStatus(nodes []workflowNodeResult) string {
-	status := statusSucceeded
-	for _, node := range nodes {
-		if node.Kind == "parallel" {
-			if childStatus := aggregateWorkflowStatus(node.Children); childStatus == statusFailed {
-				return statusFailed
-			} else if childStatus == statusUnknown && status == statusSucceeded {
+	status := ""
+	observe := func(next string) {
+		switch next {
+		case statusFailed, statusCanceled, statusTimedOut:
+			status = statusFailed
+		case statusUnknown, "":
+			if status != statusFailed {
 				status = statusUnknown
 			}
-			continue
-		}
-		switch node.Status {
-		case statusFailed, statusCanceled, statusTimedOut:
-			return statusFailed
-		case statusUnknown:
-			status = statusUnknown
 		case statusWarning:
-			if status == statusSucceeded {
+			if status == "" || status == statusSucceeded {
 				status = statusWarning
 			}
+		case statusAccepted:
+			if status == "" {
+				status = statusAccepted
+			}
+		case statusSucceeded:
+			if status == "" {
+				status = statusSucceeded
+			}
 		}
+	}
+	for _, node := range nodes {
+		if node.Kind == "parallel" {
+			observe(aggregateWorkflowStatus(node.Children))
+			continue
+		}
+		observe(node.Status)
+	}
+	if status == "" {
+		// A step that never ran (for example a canceled parallel branch) has no
+		// execution status. It must not aggregate as success.
+		return statusUnknown
 	}
 	return status
 }
 
 func aggregateWorkflowQC(nodes []workflowNodeResult) qcSummary {
-	summary := qcSummary{Policy: qcPolicyErrors, Status: qcPassed}
+	summary := qcSummary{Status: qcNotRun}
+	policies := map[string]struct{}{}
+	observe := func(child workflowNodeResult) {
+		summary.Errors += child.QC.Errors
+		summary.Warnings += child.QC.Warnings
+		summary.Messages = append(summary.Messages, child.QC.Messages...)
+		if child.Status == "" {
+			// A branch that was skipped or canceled never produced a QC
+			// result. This must not be summarized as a pass.
+			if summary.Status != qcFailed {
+				summary.Status = qcIncomplete
+			}
+			if child.Name != "" {
+				summary.Messages = append(summary.Messages, "step "+child.Name+" did not run to a QC result")
+			}
+		}
+		if child.QC.Policy != "" {
+			policies[child.QC.Policy] = struct{}{}
+		}
+		switch child.QC.Status {
+		case qcFailed:
+			summary.Status = qcFailed
+		case qcIncomplete:
+			if summary.Status != qcFailed {
+				summary.Status = qcIncomplete
+			}
+		case qcPassed:
+			if summary.Status == qcNotRun {
+				summary.Status = qcPassed
+			}
+		}
+	}
 	for _, node := range nodes {
 		children := node.Children
 		if node.Kind != "parallel" {
 			children = []workflowNodeResult{node}
 		}
 		for _, child := range children {
-			summary.Errors += child.QC.Errors
-			summary.Warnings += child.QC.Warnings
-			summary.Messages = append(summary.Messages, child.QC.Messages...)
-			if child.QC.Status == qcFailed {
-				summary.Status = qcFailed
-			}
+			observe(child)
 		}
+	}
+	switch len(policies) {
+	case 0:
+		summary.Policy = ""
+	case 1:
+		for policy := range policies {
+			summary.Policy = policy
+		}
+	default:
+		summary.Policy = "mixed"
 	}
 	return summary
 }

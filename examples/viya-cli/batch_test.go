@@ -68,7 +68,7 @@ func TestBatchRunUploadsSubmitsWaitsAndCleansUp(t *testing.T) {
 	defer server.Close()
 
 	stdout, _, err := executeCLI("batch", "--base-url", server.URL, "--access-token", "test-token", "-o", "json",
-		"run", "--code", "data _null_; put 'hello'; run;", "--program", "program.sas")
+		"run", "--code", "data _null_; put 'hello'; run;", "--program", "program.sas", "--include-output")
 	if err != nil {
 		t.Fatalf("executeCLI() error = %v, stdout = %s", err, stdout)
 	}
@@ -104,7 +104,7 @@ func TestBatchRunKeepFileSetSkipsCleanup(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/batch/jobs":
 			_, _ = w.Write([]byte(`{"id":"batch-job-1","state":"running"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/batch/jobs/batch-job-1":
-			_, _ = w.Write([]byte(`{"id":"batch-job-1","state":"completed"}`))
+			_, _ = w.Write([]byte(`{"id":"batch-job-1","state":"completed","returnCode":0}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/batch/jobs/batch-job-1/output":
 			_, _ = w.Write([]byte(`{"output":[],"errors":[],"version":1}`))
 		case r.Method == http.MethodDelete:

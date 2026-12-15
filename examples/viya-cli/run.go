@@ -42,10 +42,10 @@ func runViyaCommandWithConfig(parent context.Context, ioStreams cliIO, cfg cliCo
 
 func validateCodeSource(code, file string) error {
 	if strings.TrimSpace(code) != "" && strings.TrimSpace(file) != "" {
-		return fmt.Errorf("pass exactly one of --code or --file, not both")
+		return usageErrorf("pass exactly one of --code or --file, not both")
 	}
 	if strings.TrimSpace(code) == "" && strings.TrimSpace(file) == "" {
-		return fmt.Errorf("SAS code is required; pass --code, --file, or --file - for stdin")
+		return usageErrorf("SAS code is required; pass --code, --file, or --file - for stdin")
 	}
 	return nil
 }
@@ -89,7 +89,9 @@ func runSAS(ctx context.Context, ioStreams cliIO, opts *runOptions) error {
 
 	client, runCtx, cancel, resolved, err := newConfiguredClientContext(ctx, cfg)
 	cfg = resolved
-	defer cancel()
+	if cancel != nil {
+		defer cancel()
+	}
 	result.Warnings = append(result.Warnings, cfg.Warnings...)
 	if err != nil {
 		return failRun(ioStreams, cfg.Output, result, "auth", "auth.failed", err)
@@ -135,6 +137,9 @@ func runSAS(ctx context.Context, ioStreams cliIO, opts *runOptions) error {
 		if createErr != nil {
 			return failRun(ioStreams, cfg.Output, withResume(result, resumeInfo{ContextID: selected.ID}), "execute", "session.create_failed", createErr)
 		}
+		if strings.TrimSpace(session.ID) == "" {
+			return failRun(ioStreams, cfg.Output, withResume(result, resumeInfo{ContextID: selected.ID}), "execute", "session.create_failed", fmt.Errorf("Compute service did not return a session ID"))
+		}
 		sessionID = session.ID
 		result.SessionID = sessionID
 	}
@@ -154,16 +159,33 @@ func runSAS(ctx context.Context, ioStreams cliIO, opts *runOptions) error {
 		cleanupCreatedSession(client, result.SessionID, sessionReused, cfg.KeepSession, "completed", &result)
 		return finishRun(ioStreams, cfg, opts, sasCode, &result, artifact)
 	}
+	if strings.TrimSpace(job.ID) == "" {
+		result.Evidence = evidenceBundle{Log: newEvidencePart(evidenceMissing), Listing: newEvidencePart(evidenceNotRequested)}
+		result.Status = statusUnknown
+		result.ErrorCode = "submit.missing_job_id"
+		result.Phase = "submit"
+		result.Error = "Compute service did not return a job ID; this is not a successful submission"
+		result.OK = false
+		cleanupCreatedSession(client, result.SessionID, sessionReused, cfg.KeepSession, "completed", &result)
+		return finishRun(ioStreams, cfg, opts, sasCode, &result, artifact)
+	}
 	result.JobID = job.ID
 	result.Resume.JobID = job.ID
 
 	state, waitErr := waitComputeJob(runCtx, client, sessionID, job.ID, cfg.PollInterval)
 	result.State = state
-	if jobInfo, infoErr := client.GetComputeJobInfo(context.WithoutCancel(runCtx), sessionID, job.ID); infoErr == nil {
-		result.JobConditionKnown = true
-		code := jobInfo.JobConditionCode
-		result.JobConditionCode = code
-		result.SYSCC = &code
+	infoCtx, cancelInfo := context.WithTimeout(context.Background(), 30*time.Second)
+	jobInfo, infoErr := client.GetComputeJobInfo(infoCtx, sessionID, job.ID)
+	cancelInfo()
+	if infoErr == nil {
+		if jobInfo.JobConditionKnown {
+			result.JobConditionKnown = true
+			code := jobInfo.JobConditionCode
+			result.JobConditionCode = code
+			result.SYSCC = &code
+		} else {
+			result.Warnings = append(result.Warnings, "jobConditionCode is absent from the Compute job response; SYSCC is unknown, not zero")
+		}
 		if result.State == "" {
 			result.State = jobInfo.State
 		}
@@ -195,20 +217,25 @@ func runSAS(ctx context.Context, ioStreams cliIO, opts *runOptions) error {
 	terminal := isTerminalComputeState(result.State)
 	wantLog := qcPolicy != qcPolicyOff || cfg.IncludeOutput || opts.artifactDir != "" || opts.printLog
 	wantListing := cfg.IncludeOutput || opts.artifactDir != ""
+	var collectedDiagnostics []sasDiagnostic
 	if terminal && (wantLog || wantListing) {
-		evidence, logText, listingText, evidenceWarnings := collectComputeEvidence(context.WithoutCancel(runCtx), client, sessionID, job.ID, wantLog, wantListing)
+		evidenceCtx, cancelEvidence := context.WithTimeout(context.Background(), 2*time.Minute)
+		evidence, logText, listingText, diagnostics, evidenceWarnings := collectComputeEvidence(evidenceCtx, client, sessionID, job.ID, wantLog, wantListing)
+		cancelEvidence()
 		result.Evidence = evidence
 		result.Log = logText
 		result.Listing = listingText
+		collectedDiagnostics = diagnostics
 		result.Warnings = append(result.Warnings, evidenceWarnings...)
 	} else {
 		result.Evidence = evidenceBundle{Log: newEvidencePart(evidenceNotRequested), Listing: newEvidencePart(evidenceNotRequested)}
 	}
 
-	result.Diagnostics = parseSASDiagnostics(result.Log, opts.includeNotes)
+	result.Diagnostics = mergeDiagnostics(collectedDiagnostics, parseSASDiagnostics(result.Log, opts.includeNotes), opts.includeNotes)
 	result.Status = classifyComputeStatus(result.State, result.Diagnostics, result.Evidence.Log)
 	applySYSCC(&result)
 	result.QC = evaluateQC(qcPolicy, result.Diagnostics, result.Evidence.Log)
+	applySYSCCQC(&result, qcPolicy)
 	result.OK = statusOK(result.Status, result.QC)
 	if result.Status == statusFailed {
 		if result.QC.Errors > 0 {
@@ -270,7 +297,7 @@ func cleanupCreatedSession(client *viya.Client, sessionID string, reused, keep b
 
 func isTerminalComputeState(state string) bool {
 	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "completed", "failed", "error", "canceled", "cancelled", "timedout", "timed_out":
+	case "completed", "failed", "error", "canceled", "cancelled", "timedout", "timed_out", "warning":
 		return true
 	default:
 		return false

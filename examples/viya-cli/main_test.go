@@ -1067,6 +1067,12 @@ func TestWorkflowRunKeepSessionSkipsParallelSessionCleanup(t *testing.T) {
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/jobs/") && strings.HasSuffix(r.URL.Path, "/state"):
 			w.Header().Set("Content-Type", "text/plain")
 			_, _ = w.Write([]byte("completed"))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/log"):
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("NOTE: completed\n"))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/listing"):
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte(""))
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/jobs/"):
 			_, _ = w.Write([]byte(`{"id":"job-info","sessionId":"session-1","state":"completed","jobConditionCode":0}`))
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/compute/sessions/session-"):

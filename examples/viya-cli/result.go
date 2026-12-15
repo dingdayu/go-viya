@@ -72,6 +72,7 @@ type resumeInfo struct {
 	SessionID    string `json:"sessionId,omitempty"`
 	JobID        string `json:"jobId,omitempty"`
 	FileSetID    string `json:"fileSetId,omitempty"`
+	ExportJobURL string `json:"exportJobUrl,omitempty"`
 }
 
 func newEvidencePart(status string) evidencePart {
@@ -95,7 +96,7 @@ func normalizeQCPolicy(value string, failOnWarning bool) (string, error) {
 	case qcPolicyStrict:
 		return qcPolicyStrict, nil
 	default:
-		return "", fmt.Errorf("unsupported --qc policy %q; use off, errors, warnings, or strict", value)
+		return "", usageErrorf("unsupported --qc policy %q; use off, errors, warnings, or strict", value)
 	}
 }
 
@@ -112,6 +113,8 @@ func classifyComputeStatus(state string, diagnostics []sasDiagnostic, logEvidenc
 			return statusFailed
 		case logEvidence.Status == evidenceMissing || logEvidence.Status == evidencePartial:
 			return statusUnknown
+		case logEvidence.Status == evidenceEmpty:
+			return statusUnknown
 		case hasWarning > 0:
 			return statusWarning
 		default:
@@ -119,6 +122,8 @@ func classifyComputeStatus(state string, diagnostics []sasDiagnostic, logEvidenc
 		}
 	case "failed", "error":
 		return statusFailed
+	case "warning":
+		return statusWarning
 	case "canceled", "cancelled":
 		return statusCanceled
 	case "timedout", "timed_out":
@@ -140,6 +145,46 @@ func diagnosticCounts(diagnostics []sasDiagnostic) (errors int, warnings int) {
 		}
 	}
 	return errors, warnings
+}
+
+// mergeDiagnostics combines official typed-line diagnostics with a separate
+// text parse without double-counting the same line. Notes are retained only
+// when the caller asked for them.
+func mergeDiagnostics(primary, secondary []sasDiagnostic, includeNotes bool) []sasDiagnostic {
+	combined := make([]sasDiagnostic, 0, len(primary)+len(secondary))
+	seen := map[string]struct{}{}
+	appendUnique := func(items []sasDiagnostic) {
+		for _, item := range items {
+			if item.Severity == "note" && !includeNotes {
+				continue
+			}
+			key := fmt.Sprintf("%s\x00%d\x00%s", item.Severity, item.Line, item.Message)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			combined = append(combined, item)
+		}
+	}
+	appendUnique(primary)
+	appendUnique(secondary)
+	return combined
+}
+
+// applySYSCCQC makes strict QC fail when SYSCC was not reported. Execution
+// state and a clean log cannot prove SYSCC=0 when the member is absent.
+func applySYSCCQC(result *runResult, policy string) {
+	if policy != qcPolicyStrict || result.JobConditionKnown {
+		return
+	}
+	if result.QC.Status == qcFailed {
+		if !strings.Contains(strings.Join(result.QC.Messages, " "), "SYSCC") {
+			result.QC.Messages = append(result.QC.Messages, "strict QC requires a reported jobConditionCode; SYSCC is unknown")
+		}
+		return
+	}
+	result.QC.Status = qcFailed
+	result.QC.Messages = append(result.QC.Messages, "strict QC requires a reported jobConditionCode; SYSCC is unknown, not zero")
 }
 
 // evaluateQC applies one policy consistently across run, workflow, jobs, and
@@ -169,7 +214,7 @@ func evaluateQC(policy string, diagnostics []sasDiagnostic, logEvidence evidence
 		summary.Status = qcFailed
 		summary.Messages = append(summary.Messages, fmt.Sprintf("SAS log contains %d WARNING diagnostic(s); warnings are not permitted by the selected QC policy", warnings))
 	}
-	if logEvidence.Status == evidenceMissing || logEvidence.Status == evidencePartial {
+	if logEvidence.Status == evidenceMissing || logEvidence.Status == evidencePartial || logEvidence.Status == evidenceEmpty {
 		summary.Status = qcFailed
 		summary.Messages = append(summary.Messages, "SAS log evidence is "+logEvidence.Status+"; QC cannot pass on incomplete evidence")
 	} else if policy == qcPolicyStrict && logEvidence.Status != evidenceComplete {
@@ -192,14 +237,20 @@ func statusOK(executionStatus string, qc qcSummary) bool {
 }
 
 func exitCodeFor(outcome string) int {
-	switch outcome {
-	case "usage":
+	switch {
+	case strings.HasPrefix(outcome, "usage"), strings.HasPrefix(outcome, "preflight"):
 		return 2
-	case "auth":
+	case strings.HasPrefix(outcome, "auth"):
 		return 3
-	case "qc":
+	case strings.HasPrefix(outcome, "qc"):
 		return 4
-	case "artifact", "evidence":
+	case strings.HasPrefix(outcome, "artifact"):
+		return 5
+	case strings.HasPrefix(outcome, "evidence"):
+		return 5
+	case strings.HasPrefix(outcome, "verify"):
+		return 5
+	case outcome == "collect":
 		return 5
 	default:
 		return 1

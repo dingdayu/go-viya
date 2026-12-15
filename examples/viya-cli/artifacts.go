@@ -75,12 +75,12 @@ func writeSASArtifacts(dir string, kind string, program string, result runResult
 	}
 	// A missing log is not an empty log. Only persist evidence that was
 	// actually collected; the manifest records the missing/partial status.
-	if result.Evidence.Log.Status != evidenceMissing && result.Evidence.Log.Status != evidenceNotRequested {
+	if result.Evidence.Log.Status != evidenceMissing && result.Evidence.Log.Status != evidenceNotRequested && result.Evidence.Log.Status != evidenceEmpty {
 		if err := writeFile("log.txt", []byte(result.Log)); err != nil {
 			return "", err
 		}
 	}
-	if result.Evidence.Listing.Status != evidenceMissing && result.Evidence.Listing.Status != evidenceNotRequested {
+	if result.Evidence.Listing.Status != evidenceMissing && result.Evidence.Listing.Status != evidenceNotRequested && result.Evidence.Listing.Status != evidenceEmpty {
 		if err := writeFile("listing.txt", []byte(result.Listing)); err != nil {
 			return "", err
 		}
@@ -100,8 +100,8 @@ func writeSASArtifacts(dir string, kind string, program string, result runResult
 		RunID:             result.RunID,
 		CreatedAt:         time.Now().UTC().Format(time.RFC3339),
 		ProgramSHA256:     sha256Hex(program),
-		LogSHA256:         firstNonEmpty(result.Evidence.Log.SHA256, sha256Hex(result.Log)),
-		ListingSHA256:     firstNonEmpty(result.Evidence.Listing.SHA256, sha256Hex(result.Listing)),
+		LogSHA256:         evidenceHash(result.Evidence.Log, result.Log),
+		ListingSHA256:     evidenceHash(result.Evidence.Listing, result.Listing),
 		ContextID:         result.ContextID,
 		ContextName:       result.ContextName,
 		ContextSource:     result.ContextSource,
@@ -130,6 +130,23 @@ func writeSASArtifacts(dir string, kind string, program string, result runResult
 	}
 
 	return filepath.Clean(dir), nil
+}
+
+func evidenceHash(part evidencePart, text string) string {
+	switch part.Status {
+	case evidenceComplete, evidencePartial:
+		if part.SHA256 != "" {
+			return part.SHA256
+		}
+		return sha256Hex(text)
+	case "":
+		if text != "" {
+			return sha256Hex(text)
+		}
+		return ""
+	default:
+		return ""
+	}
 }
 
 type workflowArtifactManifest struct {
@@ -281,8 +298,8 @@ func writeWorkflowStepArtifacts(dir string, nodes []workflowNodeResult, index *i
 			Evidence:          node.Evidence,
 			Diagnostics:       len(node.Diagnostics),
 			ProgramSHA256:     sha256Hex(node.Program),
-			LogSHA256:         node.Evidence.Log.SHA256,
-			ListingSHA256:     node.Evidence.Listing.SHA256,
+			LogSHA256:         evidenceHash(node.Evidence.Log, node.LogText),
+			ListingSHA256:     evidenceHash(node.Evidence.Listing, node.ListingText),
 			Error:             node.Error,
 		}
 		stepDir := filepath.Join(dir, "steps", fmt.Sprintf("%02d-%s", *index, sanitizeArtifactName(node.Name)))
@@ -301,12 +318,12 @@ func writeStepArtifactFiles(dir string, node workflowNodeResult) error {
 	if err := os.WriteFile(filepath.Join(dir, "program.sas"), []byte(node.Program), 0o600); err != nil {
 		return fmt.Errorf("write step program.sas: %w", err)
 	}
-	if node.Evidence.Log.Status != evidenceMissing && node.Evidence.Log.Status != evidenceNotRequested && node.Evidence.Log.Status != "" {
+	if node.Evidence.Log.Status != evidenceMissing && node.Evidence.Log.Status != evidenceNotRequested && node.Evidence.Log.Status != evidenceEmpty && node.Evidence.Log.Status != "" {
 		if err := os.WriteFile(filepath.Join(dir, "log.txt"), []byte(node.LogText), 0o600); err != nil {
 			return fmt.Errorf("write step log.txt: %w", err)
 		}
 	}
-	if node.Evidence.Listing.Status != evidenceMissing && node.Evidence.Listing.Status != evidenceNotRequested && node.Evidence.Listing.Status != "" {
+	if node.Evidence.Listing.Status != evidenceMissing && node.Evidence.Listing.Status != evidenceNotRequested && node.Evidence.Listing.Status != evidenceEmpty && node.Evidence.Listing.Status != "" {
 		if err := os.WriteFile(filepath.Join(dir, "listing.txt"), []byte(node.ListingText), 0o600); err != nil {
 			return fmt.Errorf("write step listing.txt: %w", err)
 		}
@@ -319,6 +336,59 @@ func writeStepArtifactFiles(dir string, node workflowNodeResult) error {
 		return fmt.Errorf("write step result.json: %w", err)
 	}
 	return nil
+}
+
+// writeSessionEvidenceArtifacts persists recovered Compute evidence without
+// writing a fabricated program or claiming that the job was resubmitted.
+func writeSessionEvidenceArtifacts(dir string, result sessionEvidenceResult, logText, listingText string) (string, error) {
+	if dir == "" {
+		return "", nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("create artifact directory: %w", err)
+	}
+	if result.Evidence.Log.Status == evidenceComplete {
+		if err := writeFileExclusive(filepath.Join(dir, "log.txt"), []byte(logText), 0o600); err != nil {
+			return "", fmt.Errorf("write log.txt: %w", err)
+		}
+	}
+	if result.Evidence.Listing.Status == evidenceComplete {
+		if err := writeFileExclusive(filepath.Join(dir, "listing.txt"), []byte(listingText), 0o600); err != nil {
+			return "", fmt.Errorf("write listing.txt: %w", err)
+		}
+	}
+	resultJSON, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("encode result.json: %w", err)
+	}
+	if err := writeFileExclusive(filepath.Join(dir, "result.json"), resultJSON, 0o600); err != nil {
+		return "", fmt.Errorf("write result.json: %w", err)
+	}
+	manifest := map[string]any{
+		"schemaVersion":     cliResultSchemaVersion,
+		"kind":              "compute-recovery",
+		"createdAt":         time.Now().UTC().Format(time.RFC3339),
+		"sessionId":         result.SessionID,
+		"jobId":             result.JobID,
+		"state":             result.State,
+		"status":            result.Status,
+		"jobConditionKnown": result.JobConditionKnown,
+		"jobConditionCode":  result.JobConditionCode,
+		"syscc":             result.SYSCC,
+		"evidence":          result.Evidence,
+		"diagnostics":       len(result.Diagnostics),
+		"error":             result.Error,
+		"errorCode":         result.ErrorCode,
+		"phase":             result.Phase,
+	}
+	manifestJSON, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("encode manifest.json: %w", err)
+	}
+	if err := writeFileExclusive(filepath.Join(dir, "manifest.json"), manifestJSON, 0o600); err != nil {
+		return "", fmt.Errorf("write manifest.json: %w", err)
+	}
+	return filepath.Clean(dir), nil
 }
 
 func writeJobExecutionArtifacts(dir string, request viya.JobExecutionRequest, result jobExecutionActionResult, logInfo viya.JobExecutionLogInfo) (string, error) {
@@ -336,7 +406,7 @@ func writeJobExecutionArtifacts(dir string, request viya.JobExecutionRequest, re
 		return "", fmt.Errorf("write request.json: %w", err)
 	}
 	logSHA := ""
-	if logInfo.Available {
+	if logInfo.Available && strings.TrimSpace(logInfo.Content) != "" {
 		logSHA = sha256Hex(logInfo.Content)
 		if err := os.WriteFile(filepath.Join(dir, "job-log.txt"), []byte(logInfo.Content), 0o600); err != nil {
 			return "", fmt.Errorf("write job-log.txt: %w", err)

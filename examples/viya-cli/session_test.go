@@ -19,12 +19,17 @@ func TestSessionCleanupDryRunAndDelete(t *testing.T) {
 		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/identities/users/@currentUser":
+			_, _ = w.Write([]byte(`{"id":"alice","name":"Alice"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/compute/sessions":
 			_, _ = w.Write([]byte(`{"count":3,"items":[
-				{"id":"s-1","name":"viya-cli-100","state":"idle","creationTimeStamp":"2026-01-01T00:00:00Z"},
-				{"id":"s-2","name":"viya-cli-run-200","state":"idle","creationTimeStamp":"2026-01-01T00:00:00Z"},
-				{"id":"s-3","name":"user-session","state":"idle","creationTimeStamp":"2026-01-01T00:00:00Z"}
+				{"id":"s-1","name":"viya-cli-100","state":"idle","owner":"alice","creationTimeStamp":"2026-01-01T00:00:00Z"},
+				{"id":"s-2","name":"viya-cli-run-200","state":"idle","owner":"alice","creationTimeStamp":"2026-01-01T00:00:00Z"},
+				{"id":"s-3","name":"user-session","state":"idle","owner":"bob","creationTimeStamp":"2026-01-01T00:00:00Z"}
 			]}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/compute/sessions/"):
+			id := strings.TrimPrefix(r.URL.Path, "/compute/sessions/")
+			_, _ = w.Write([]byte(`{"id":"` + id + `","state":"idle","owner":"alice"}`))
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/compute/sessions/"):
 			deleted[strings.TrimPrefix(r.URL.Path, "/compute/sessions/")] = true
 			w.WriteHeader(http.StatusNoContent)

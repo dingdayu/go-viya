@@ -252,6 +252,40 @@ steps:
 	}
 }
 
+func TestWorkflowAggregatesQCOffAsNotRun(t *testing.T) {
+	summary := aggregateWorkflowQC([]workflowNodeResult{{
+		Kind:   "step",
+		Status: statusSucceeded,
+		QC:     qcSummary{Policy: qcPolicyOff, Status: qcNotRun},
+	}})
+	if summary.Status != qcNotRun {
+		t.Fatalf("status = %q, want not_run for qc off", summary.Status)
+	}
+}
+
+func TestWorkflowAggregatesSkippedBranchAsIncomplete(t *testing.T) {
+	summary := aggregateWorkflowQC([]workflowNodeResult{{
+		Kind: "parallel",
+		Children: []workflowNodeResult{
+			{Kind: "step", Name: "ran", Status: statusSucceeded, QC: qcSummary{Policy: qcPolicyErrors, Status: qcPassed}},
+			{Kind: "step", Name: "skipped"},
+		},
+	}})
+	if summary.Status != qcIncomplete {
+		t.Fatalf("status = %q, want incomplete when a branch did not run", summary.Status)
+	}
+	status := aggregateWorkflowStatus([]workflowNodeResult{{
+		Kind: "parallel",
+		Children: []workflowNodeResult{
+			{Kind: "step", Name: "ran", Status: statusSucceeded},
+			{Kind: "step", Name: "skipped"},
+		},
+	}})
+	if status != statusUnknown {
+		t.Fatalf("status = %q, want unknown when a branch did not run", status)
+	}
+}
+
 func TestWorkflowValidateRejectsUnknownSessionMode(t *testing.T) {
 	workflowPath := writeWorkflowFile(t, `version: 1
 sessionMode: sometimes
