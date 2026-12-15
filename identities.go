@@ -51,6 +51,19 @@ func (c *Client) GetIdentitiesUsers(ctx context.Context, opts ...ListOptions) (i
 	return identitiesUserResp, err
 }
 
+// GetCurrentIdentityUser returns the identity represented by the current
+// bearer token. It uses the documented @currentUser resource instead of
+// assuming that the first user in a directory listing is the caller.
+func (c *Client) GetCurrentIdentityUser(ctx context.Context) (resp IdentityUser, err error) {
+	_, err = c.do(ctx, "GetCurrentIdentityUser", apiCall{
+		method: http.MethodGet,
+		path:   "/identities/users/@currentUser",
+		accept: AcceptJSONError,
+		result: &resp,
+	})
+	return resp, err
+}
+
 // IdentityGroup describes a group entry returned by the SAS Viya Identities API.
 type IdentityGroup struct {
 	ID          string `json:"id"`
