@@ -10,6 +10,46 @@ import (
 	"testing"
 )
 
+func TestBatchFullDownloadsRejectPartialResponse(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		status       int
+		contentRange string
+	}{
+		{"206 without range header", http.StatusPartialContent, ""},
+		{"200 with range header", http.StatusOK, "bytes 0-6/20"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.contentRange != "" {
+					w.Header().Set("Content-Range", tc.contentRange)
+				}
+				w.Header().Set("Content-Length", "7")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte("partial"))
+			}))
+			defer server.Close()
+			u, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := NewClient(t.Context(), WithBaseURL(u))
+			if body, err := client.DownloadBatchFile(t.Context(), "fs", "file"); err == nil || body != nil {
+				t.Fatalf("DownloadBatchFile returned %q, %v", body, err)
+			}
+			var out bytes.Buffer
+			if err := client.DownloadBatchFileTo(t.Context(), "fs", "file", &out); err == nil || out.Len() != 0 {
+				t.Fatalf("DownloadBatchFileTo wrote %q, error %v", out.Bytes(), err)
+			}
+			if result, err := client.DownloadBatchFileToLimited(t.Context(), "fs", "file", &out, 100); err == nil || out.Len() != 0 || result.BytesWritten != 0 {
+				t.Fatalf("DownloadBatchFileToLimited wrote %q, result %+v, error %v", out.Bytes(), result, err)
+			}
+		})
+	}
+}
+
 func TestUploadBatchFileFromReaderSendsFileContent(t *testing.T) {
 	const body = "data _null_; put 'hello'; run;"
 

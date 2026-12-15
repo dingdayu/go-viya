@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dingdayu/go-viya/internal/rest"
 )
 
 // BatchFile describes a file stored in a SAS Viya Batch file set.
@@ -61,7 +63,7 @@ func (c *Client) GetBatchFileInfo(ctx context.Context, fileSetId string, fileNam
 	return resp, err
 }
 
-// DownloadBatchFile downloads a file from a SAS Viya Batch file set.
+// DownloadBatchFile downloads a full file from a SAS Viya Batch file set.
 func (c *Client) DownloadBatchFile(ctx context.Context, fileSetId string, fileName string) (content []byte, err error) {
 	if err := requireNonEmpty("fileSetId", fileSetId); err != nil {
 		return nil, err
@@ -81,6 +83,9 @@ func (c *Client) DownloadBatchFile(ctx context.Context, fileSetId string, fileNa
 	}
 
 	defer resp.Body.Close()
+	if err := requireFullBatchFile(resp, fileName); err != nil {
+		return nil, err
+	}
 	content, err = io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read batch file content: %w", err)
@@ -97,8 +102,8 @@ type BatchFileDownload struct {
 }
 
 // DownloadBatchFileToLimited streams a file into w with a local byte bound.
-// It verifies Content-Length when the provider supplies one, so a truncated
-// HTTP body is not mistaken for a complete file.
+// It rejects partial responses before writing and verifies Content-Length when
+// the provider supplies one, so a truncated body is not mistaken for a complete file.
 func (c *Client) DownloadBatchFileToLimited(ctx context.Context, fileSetId string, fileName string, w io.Writer, maxBytes int64) (result BatchFileDownload, err error) {
 	if err := requireNonEmpty("fileSetId", fileSetId); err != nil {
 		return result, err
@@ -116,6 +121,9 @@ func (c *Client) DownloadBatchFileToLimited(ctx context.Context, fileSetId strin
 		return result, err
 	}
 	defer resp.Body.Close()
+	if err := requireFullBatchFile(resp, fileName); err != nil {
+		return result, err
+	}
 	result.ContentType = resp.Header().Get("Content-Type")
 	result.ContentLength = -1
 	if raw := strings.TrimSpace(resp.Header().Get("Content-Length")); raw != "" {
@@ -142,6 +150,15 @@ func (c *Client) DownloadBatchFileToLimited(ctx context.Context, fileSetId strin
 	return result, nil
 }
 
+func requireFullBatchFile(resp *rest.Response, fileName string) error {
+	// These requests never ask for a byte range. An unsolicited Content-Range
+	// cannot prove completeness, even if the body matches its Content-Length.
+	if resp.StatusCode() == http.StatusPartialContent || len(resp.Header().Values("Content-Range")) != 0 {
+		return fmt.Errorf("batch file %q returned partial content (HTTP %d)", fileName, resp.StatusCode())
+	}
+	return nil
+}
+
 type limitedWriter struct {
 	writer    io.Writer
 	remaining int64
@@ -164,8 +181,8 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// OpenBatchFile returns a streaming reader for a file in a SAS Viya Batch file
-// set. The caller must close the returned reader.
+// OpenBatchFile returns a streaming reader for a full file in a SAS Viya Batch
+// file set. The caller must close the returned reader.
 func (c *Client) OpenBatchFile(ctx context.Context, fileSetId string, fileName string) (io.ReadCloser, error) {
 	if err := requireNonEmpty("fileSetId", fileSetId); err != nil {
 		return nil, err
@@ -181,6 +198,10 @@ func (c *Client) OpenBatchFile(ctx context.Context, fileSetId string, fileName s
 		rawBody: true,
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := requireFullBatchFile(resp, fileName); err != nil {
+		resp.Body.Close()
 		return nil, err
 	}
 	return resp.Body, nil
