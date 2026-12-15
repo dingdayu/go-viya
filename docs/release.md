@@ -166,13 +166,13 @@ contract includes:
 Review [release PR #68](https://github.com/dingdayu/go-viya/pull/68) after
 Release Please updates it from the complete candidate on `main`. Its existing
 version bump is `1.1.0`; require the refreshed notes to cover the SDK additions,
-the two evidence regressions, and the CLI migration. Historical commits that
-only touch the former CLI directory or its release workflow are excluded by
-the manifest configuration. For mixed commits, keep the SDK changes and move
-CLI-only highlights to the independent CLI changelog. If the generated notes
-still need curation, update the new version section in both the release PR
-body and its `CHANGELOG.md` diff together before merging. Leave the manifest at the
-currently published version until the release PR is merged. After release,
+the two evidence regressions, and the CLI migration. Historical commits scoped
+to the former CLI directory are excluded by the manifest configuration. For
+mixed commits, keep the SDK changes and move CLI-only highlights to the
+independent CLI changelog. If the generated notes still include retired CLI
+build or workflow entries, curate the new version section in both the release
+PR body and its `CHANGELOG.md` diff together before merging. Leave the manifest
+at the currently published version until the release PR is merged. After release,
 resolve `github.com/dingdayu/go-viya@v1.1.0` via a clean public module download
 before using it for the CLI release build.
 

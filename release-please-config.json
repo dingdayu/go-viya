@@ -8,7 +8,7 @@
       "package-name": "github.com/dingdayu/go-viya",
       "changelog-path": "CHANGELOG.md",
       "include-component-in-tag": false,
-      "exclude-paths": ["examples/viya-cli", ".github/workflows/cli-release.yml"],
+      "exclude-paths": ["examples/viya-cli"],
       "changelog-sections": [
         {
           "type": "feat",
