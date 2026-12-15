@@ -92,8 +92,6 @@ rules live in `AGENTS.md`; detailed constraints live in `docs/`.
   API behavior.
 - Use JSON output for automation and human-readable output for interactive CLI
   workflows.
-- For `examples/viya-cli`, load `examples/viya-cli/SKILLS.md` before changing or
-  using the CLI workflow.
 - Do not require Python MCP servers or live SAS Viya credentials for ordinary
   Go-only development workflows.
 

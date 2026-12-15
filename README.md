@@ -157,45 +157,11 @@ See `examples/` for complete custom provider and workflow examples.
 - `examples/default-client`: configure and retrieve the process-wide default client.
 - `examples/batch-job`: create a file set, upload a SAS program, submit a batch job, and wait for completion.
 - `examples/cas-table-state`: load and optionally unload a CAS table.
-- [`examples/viya-cli`](#viya-cli): CLI for agents to execute SAS code, discover and manage CAS data, use Viya files, and submit Job Execution jobs.
 
 ### viya-cli
 
-`viya-cli` is a SAS Viya CLI for clinical statistical programming. It runs SAS
-on Compute, runs Git-managed workflow plans and deployed Studio flow requests,
-collects Batch ODS deliverables, and creates approved Visual Analytics dashboards
-from templates. It supports statisticians, unattended CI, and agents through one
-versioned binary.
-
-```bash
-# Use a versioned release asset (or go install from examples/viya-cli)
-viya-cli --version
-viya-cli auth status --profile clinical # side-effect-free profile/auth check
-viya-cli compute contexts               # read-only context discovery
-
-# Run SAS with a QC gate and evidence bundle
-viya-cli run --file ./program.sas --artifact-dir ./artifacts/run-001 -o json
-viya-cli run --file ./program.sas --qc strict --print-log
-
-# Run a local workflow plan, or a deployed Studio flow request
-viya-cli workflow validate --file ./examples/workflow.yaml
-viya-cli workflow check --file ./examples/workflow.yaml
-viya-cli workflow run --file ./examples/workflow.yaml -o json
-viya-cli jobs execute --request-id <deployed-request-id> -o json
-
-# Collect expected Batch ODS files
-viya-cli batch run --file ./tlf.sas --context-name "SAS Batch" \
-  --expect-file output/ae.rtf --artifact-dir ./artifacts/tlf-001 -o json
-
-# Install the embedded agent skill for OpenCode
-viya-cli skills install --project   # ./.opencode/skills
-```
-
-Results separate execution status, QC status, evidence completeness, and
-deliverables. A completed job is not a QC pass. See
-[examples/viya-cli/README.md](examples/viya-cli/README.md) for the command
-selection table, migration notes, and the target-environment verification
-matrix.
+The SAS Viya CLI, workflow examples, and embedded `clinical-stats` skill have
+moved to [dingdayu/viya-cli](https://github.com/dingdayu/viya-cli).
 
 ## API Basis
 

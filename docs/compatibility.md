@@ -48,9 +48,8 @@ the module proxy.
 ## Compatibility checks
 
 CI runs `gorelease` and an `apidiff -incompatible` comparison against the latest
-SDK tag (`v[0-9]*`) on every pull request. CLI tags (`viya-cli-v*`) are a separate
-module and are never used as the SDK compatibility base. Before a release, the
-same checks must pass against the previous SDK release tag.
+SDK tag (`v[0-9]*`) on every pull request. Before a release, the same checks must
+pass against the previous SDK release tag.
 
 ## Out of scope
 
@@ -59,4 +58,4 @@ The compatibility promise does not cover:
 - generated clients for every SAS Viya endpoint;
 - live SAS Viya integration tests;
 - behavior of SAS Viya services themselves;
-- code under `examples/` and the separately versioned `viya-cli` module.
+- code under `examples/` and the independent [viya-cli](https://github.com/dingdayu/viya-cli) module.

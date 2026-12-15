@@ -32,7 +32,7 @@ coverage.
   [`service-facade.md`](service-facade.md).
 - `internal/rest`: the only package that imports Resty; it owns HTTP
   construction, execution, retries, and request middleware.
-- `examples/`: runnable examples and agent-facing CLI workflows.
+- `examples/`: runnable SDK examples.
 
 ## Documentation and Agent Guidance
 
@@ -44,7 +44,6 @@ coverage.
   open-source iteration.
 - `docs/`: progressively disclosed engineering guidance for architecture, Go
   development, API design, and releases.
-- `examples/viya-cli/SKILLS.md`: operational skill guide for the CLI example.
 
 ## Placement Rules
 

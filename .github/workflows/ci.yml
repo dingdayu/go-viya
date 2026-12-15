@@ -102,38 +102,6 @@ jobs:
       - name: Test
         run: go test ./...
 
-  cli:
-    name: CLI Test
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version: "1.26.x"
-          check-latest: true
-          cache-dependency-path: examples/viya-cli/go.sum
-
-      - name: Verify modules
-        working-directory: examples/viya-cli
-        run: |
-          go mod tidy
-          git diff --exit-code -- go.mod go.sum
-
-      - name: Test
-        working-directory: examples/viya-cli
-        run: go test -race ./...
-
-      - name: Candidate SDK independent build
-        working-directory: examples/viya-cli
-        run: |
-          DIST_DIR="${RUNNER_TEMP}/viya-cli-candidate" \
-            MODE=candidate SDK_DIR=../.. VERSION=v0.0.0-candidate \
-            GOOS=linux GOARCH=amd64 ./scripts/package-cli.sh
-
   test:
     name: Go Test
     runs-on: ubuntu-latest

@@ -33,7 +33,6 @@ Read these documents according to the task scope:
   conventions, and SAS Viya REST modeling.
 - `docs/release.md`: release notes, Conventional Commits, release-please, and
   Go module compatibility checks.
-- `examples/viya-cli/SKILLS.md`: agent workflow for the `viya-cli` example.
 
 ## Open Source Quality Bar
 

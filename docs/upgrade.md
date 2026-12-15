@@ -203,15 +203,15 @@ no change.
 - `ReportDefinitionResponse` becomes a struct with `Metadata` and `Definition`.
 - `If-Match` becomes a request option; responses expose `ETag`.
 - Streaming downloads are added: `DownloadFileTo` and `OpenFile`.
-- `examples/viya-cli` moves to its own Go module; install it from that module.
+- The CLI moved to [dingdayu/viya-cli](https://github.com/dingdayu/viya-cli).
 - The `go` directive remains 1.26 because the current OpenTelemetry, OAuth2,
   and sync dependencies require it. CI tests the supported 1.26 and 1.27
   toolchains.
 - The process-wide default client is deprecated.
 
-## viya-cli example behavior changes
+## Historical viya-cli behavior changes
 
-The CLI is an example module, but its scripts may be in use. These changes are
+Scripts written for the earlier example module may be in use. These changes are
 intentional and require migration:
 
 - `run` text output is a bounded summary. Use `--print-log` for the previous
@@ -235,8 +235,8 @@ intentional and require migration:
 - `jobs execute --request-id` is the deployed Studio flow path; `jobs submit`
   remains the ad-hoc inline code path.
 
-See `examples/viya-cli/README.md` for the target-environment verification
-matrix. Local mocks do not prove compatibility with a real Viya deployment.
+See the [independent CLI documentation](https://github.com/dingdayu/viya-cli)
+for the target-environment verification matrix. Local mocks do not prove compatibility with a real Viya deployment.
 
 ## v0.10 → v1.0
 

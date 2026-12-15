@@ -147,38 +147,11 @@ if err != nil {
 - `examples/default-client`：配置和获取进程级默认客户端。
 - `examples/batch-job`：创建文件集、上传 SAS 程序、提交批处理作业并等待完成。
 - `examples/cas-table-state`：加载并可选地卸载 CAS 表。
-- [`examples/viya-cli`](#viya-cli)：用于代理执行 SAS 代码、发现和管理 CAS 数据、使用 Viya 文件以及提交作业执行作业的 CLI。
 
 ### viya-cli
 
-`viya-cli` 是面向临床试验统计编程的 SAS Viya CLI。它支持在 Compute 上运行 SAS、执行 Git 管理的 workflow 计划和已部署的 Studio Flow request、收集 Batch ODS 交付文件，以及从批准模板创建 Visual Analytics dashboard。同一版本化二进制服务统计程序员、无人值守 CI 和 Agent。
-
-```bash
-# 使用带版本号的发布包（或在 examples/viya-cli 下 go install）
-viya-cli --version
-viya-cli auth status --profile clinical # 无副作用的 profile/认证检查
-viya-cli compute contexts               # 只读 context 发现
-
-# 带 QC 门禁和证据包运行 SAS
-viya-cli run --file ./program.sas --artifact-dir ./artifacts/run-001 -o json
-viya-cli run --file ./program.sas --qc strict --print-log
-
-# 运行本地 workflow 计划或已部署的 Studio Flow request
-viya-cli workflow validate --file ./examples/workflow.yaml
-viya-cli workflow check --file ./examples/workflow.yaml
-viya-cli workflow run --file ./examples/workflow.yaml -o json
-viya-cli jobs execute --request-id <deployed-request-id> -o json
-
-# 收集预期 Batch ODS 文件
-viya-cli batch run --file ./tlf.sas --context-name "SAS Batch" \
-  --expect-file output/ae.rtf --artifact-dir ./artifacts/tlf-001 -o json
-
-# 安装内嵌 OpenCode Skill
-viya-cli skills install --project   # ./.opencode/skills
-```
-
-结果分别表示执行状态、QC 状态、证据完整性和交付文件。作业完成不等于 QC 通过。命令选择表、迁移说明和目标环境验收矩阵见
-[examples/viya-cli/README.md](examples/viya-cli/README.md)。
+SAS Viya 命令行工具、工作流示例和内嵌 `clinical-stats` Skill 已迁至
+[dingdayu/viya-cli](https://github.com/dingdayu/viya-cli)。
 
 ## API 基础
 
