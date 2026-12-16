@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/dingdayu/go-viya/internal/rest"
 )
 
 // DefaultJobExecutionLogLimit is the default local byte limit used by
@@ -158,10 +160,14 @@ type JobExecutionSubmitReceipt struct {
 }
 
 // SubmitJobExecutionCodeWithReceipt submits SAS code as a Job Execution job and
-// returns a typed receipt distinguishing success, explicit 4xx rejection, and
-// an unknown result. It never retries the POST.
+// returns a typed receipt distinguishing local validation failure, explicit 4xx
+// rejection (408 is unknown), acceptance, and an unknown result. It never
+// retries the POST.
 func (c *Client) SubmitJobExecutionCodeWithReceipt(ctx context.Context, req SubmitJobExecutionCodeRequest) (receipt JobExecutionSubmitReceipt, err error) {
-	receipt.Outcome = SubmissionUnknown
+	if strings.TrimSpace(req.Code) == "" {
+		receipt.Outcome = SubmissionNotSent
+		return receipt, &InvalidParameterError{Parameter: "code", Reason: "must not be empty"}
+	}
 	body := jobExecutionSubmitBody{
 		Name: req.Name,
 		JobDefinition: jobExecutionDefinition{
@@ -182,15 +188,20 @@ func (c *Client) SubmitJobExecutionCodeWithReceipt(ctx context.Context, req Subm
 		result:  &job,
 		noRetry: true,
 	})
+	return c.finishJobExecutionReceipt("SubmitJobExecutionCodeWithReceipt", job, httpResp, callErr)
+}
+
+func (c *Client) finishJobExecutionReceipt(operation string, job JobExecutionJob, httpResp *rest.Response, callErr error) (receipt JobExecutionSubmitReceipt, err error) {
+	receipt.Outcome = SubmissionUnknown
 	if callErr != nil {
+		receipt.Outcome = classifySubmissionError(callErr)
 		if apiErr, ok := AsAPIError(callErr); ok {
 			receipt.StatusCode = apiErr.StatusCode
 			receipt.RequestID = apiErr.RequestID
-			if apiErr.StatusCode >= http.StatusBadRequest && apiErr.StatusCode < http.StatusInternalServerError {
-				receipt.Outcome = SubmissionRejected
-			} else {
-				receipt.Outcome = SubmissionUnknown
-			}
+		} else if httpResp != nil {
+			receipt.StatusCode = httpResp.StatusCode()
+			receipt.RequestID = responseRequestID(httpResp.Header())
+			receipt.Location = validatedReceiptLocation(c, httpResp.Header().Get("Location"))
 		}
 		return receipt, callErr
 	}
@@ -202,8 +213,7 @@ func (c *Client) SubmitJobExecutionCodeWithReceipt(ctx context.Context, req Subm
 	receipt.Job = job
 	receipt.JobID = job.ID
 	if strings.TrimSpace(job.ID) == "" {
-		receipt.Outcome = SubmissionUnknown
-		return receipt, fmt.Errorf("viya: SubmitJobExecutionCodeWithReceipt: HTTP %d response did not include the created job ID", receipt.StatusCode)
+		return receipt, fmt.Errorf("viya: %s: HTTP %d response did not include the created job ID", operation, receipt.StatusCode)
 	}
 	receipt.Outcome = SubmissionSucceeded
 	return receipt, nil

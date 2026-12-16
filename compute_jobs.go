@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -73,13 +74,87 @@ func (c *Client) CreateComputeJob(ctx context.Context, sessionId string, req Cre
 	}
 
 	_, err = c.do(ctx, "CreateComputeJob", apiCall{
-		method: http.MethodPost,
-		path:   c.apiPath("/compute/sessions/%s/jobs", sessionId),
-		accept: AcceptComputeJob,
-		body:   req,
-		result: &resp,
+		method:  http.MethodPost,
+		path:    c.apiPath("/compute/sessions/%s/jobs", sessionId),
+		accept:  AcceptComputeJob,
+		body:    req,
+		result:  &resp,
+		noRetry: true,
 	})
 	return resp, err
+}
+
+// ComputeJobReceipt records the verifiable result of one Compute job creation
+// call. Submission is not retried and is not guaranteed to be idempotent.
+type ComputeJobReceipt struct {
+	Outcome    SubmissionOutcome
+	JobID      string
+	Location   string
+	RequestID  string
+	StatusCode int
+	SessionID  string
+	Job        ComputeJob
+}
+
+// CreateComputeJobWithReceipt creates a Compute job and returns a typed receipt
+// distinguishing local validation failure, explicit 4xx rejection (408 is
+// unknown), acceptance, and an unknown result. It never retries the POST.
+func (c *Client) CreateComputeJobWithReceipt(ctx context.Context, sessionId string, req CreateComputeJobRequest) (receipt ComputeJobReceipt, err error) {
+	if err := requireNonEmpty("sessionId", sessionId); err != nil {
+		receipt.Outcome = SubmissionNotSent
+		return receipt, err
+	}
+	if !computeJobRequestHasCode(req) {
+		receipt.Outcome = SubmissionNotSent
+		return receipt, &InvalidParameterError{Parameter: "code", Reason: "must specify code or codeUri"}
+	}
+	receipt.SessionID = sessionId
+	var job ComputeJob
+	httpResp, callErr := c.do(ctx, "CreateComputeJobWithReceipt", apiCall{
+		method:  http.MethodPost,
+		path:    c.apiPath("/compute/sessions/%s/jobs", sessionId),
+		accept:  AcceptComputeJob,
+		body:    req,
+		result:  &job,
+		noRetry: true,
+	})
+	if callErr != nil {
+		receipt.Outcome = classifySubmissionError(callErr)
+		if apiErr, ok := AsAPIError(callErr); ok {
+			receipt.StatusCode = apiErr.StatusCode
+			receipt.RequestID = apiErr.RequestID
+		} else if httpResp != nil {
+			receipt.StatusCode = httpResp.StatusCode()
+			receipt.RequestID = responseRequestID(httpResp.Header())
+			receipt.Location = validatedReceiptLocation(c, httpResp.Header().Get("Location"))
+		}
+		return receipt, callErr
+	}
+	if httpResp != nil {
+		receipt.StatusCode = httpResp.StatusCode()
+		receipt.RequestID = responseRequestID(httpResp.Header())
+		receipt.Location = validatedReceiptLocation(c, httpResp.Header().Get("Location"))
+	}
+	receipt.Job = job
+	receipt.JobID = job.ID
+	if strings.TrimSpace(job.ID) == "" {
+		receipt.Outcome = SubmissionUnknown
+		return receipt, fmt.Errorf("viya: CreateComputeJobWithReceipt: HTTP %d response did not include the created job ID", receipt.StatusCode)
+	}
+	receipt.Outcome = SubmissionSucceeded
+	return receipt, nil
+}
+
+func computeJobRequestHasCode(req CreateComputeJobRequest) bool {
+	if strings.TrimSpace(req.CodeURI) != "" {
+		return true
+	}
+	for _, line := range req.Code {
+		if strings.TrimSpace(line) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // GetComputeJobsList returns current jobs for a SAS Viya Compute session.

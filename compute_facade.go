@@ -2,6 +2,7 @@ package viya
 
 import (
 	"context"
+	"io"
 	"time"
 )
 
@@ -90,6 +91,11 @@ func (s *ComputeJobsService) Create(ctx context.Context, sessionID string, req C
 	return s.c.CreateComputeJob(ctx, sessionID, req)
 }
 
+// CreateWithReceipt submits SAS code to a Compute session and returns a typed receipt.
+func (s *ComputeJobsService) CreateWithReceipt(ctx context.Context, sessionID string, req CreateComputeJobRequest) (ComputeJobReceipt, error) {
+	return s.c.CreateComputeJobWithReceipt(ctx, sessionID, req)
+}
+
 // List returns jobs in a Compute session.
 func (s *ComputeJobsService) List(ctx context.Context, sessionID string) (ComputeJobsResponse, error) {
 	return s.c.GetComputeJobsList(ctx, sessionID)
@@ -168,4 +174,14 @@ func (s *ComputeFilesService) FileContent(ctx context.Context, sessionID string,
 // FilerefContent reads an existing fileref with a local byte limit.
 func (s *ComputeFilesService) FilerefContent(ctx context.Context, sessionID string, fileref string, maxBytes int64) (ComputeFileContent, error) {
 	return s.c.GetComputeFilerefContentBounded(ctx, sessionID, fileref, maxBytes)
+}
+
+// DownloadFileToLimited streams a session file with a local byte limit.
+func (s *ComputeFilesService) DownloadFileToLimited(ctx context.Context, sessionID string, filePath string, w io.Writer, maxBytes int64) (ComputeFileDownload, error) {
+	return s.c.DownloadComputeFileToLimited(ctx, sessionID, filePath, w, maxBytes)
+}
+
+// DownloadFilerefToLimited streams an existing fileref with a local byte limit.
+func (s *ComputeFilesService) DownloadFilerefToLimited(ctx context.Context, sessionID string, fileref string, w io.Writer, maxBytes int64) (ComputeFileDownload, error) {
+	return s.c.DownloadComputeFilerefToLimited(ctx, sessionID, fileref, w, maxBytes)
 }

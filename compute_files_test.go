@@ -1,9 +1,12 @@
 package viya
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -303,4 +306,189 @@ func TestComputeFileValidationBeforeRequest(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatalf("calls = %d, want 0", calls.Load())
 	}
+}
+
+func TestComputeBoundedContentLimitExtremes(t *testing.T) {
+	t.Parallel()
+	const body = "abcd"
+	for _, tc := range []struct {
+		name      string
+		maxBytes  int64
+		chunked   bool
+		wantBody  string
+		wantErr   error
+		wantRead  int64
+		wantTotal int64
+	}{
+		{"max int64 without content length", math.MaxInt64, true, body, nil, 4, 4},
+		{"exact limit", 4, true, body, nil, 4, 4},
+		{"over by one", 3, true, "", ErrContentTooLarge, 4, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			client := newComputeFileContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/octet-stream")
+				_, _ = w.Write([]byte(body))
+				if tc.chunked {
+					if flusher, ok := w.(http.Flusher); ok {
+						flusher.Flush()
+					}
+				}
+			}))
+			result, err := client.GetComputeFileContentBounded(context.Background(), "s", "/tmp/file", tc.maxBytes)
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("error = %v, want nil", err)
+				}
+				if string(result.Content) != tc.wantBody || !result.Complete || result.BytesRead != tc.wantRead || result.ContentLength != -1 {
+					t.Fatalf("result = %+v content=%q", result, result.Content)
+				}
+				return
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tc.wantErr)
+			}
+			if result.Complete || result.BytesRead != tc.wantRead || result.ContentLength != -1 || string(result.Content) != "" {
+				t.Fatalf("result = %+v, want incomplete over-limit read", result)
+			}
+		})
+	}
+}
+
+func TestComputeStreamingDownloadIntegrity(t *testing.T) {
+	t.Parallel()
+	t.Run("success", func(t *testing.T) {
+		t.Parallel()
+		client := newComputeFileContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if got, want := r.RequestURI, "/compute/sessions/session-1/files/~fs~tmp~fs~table.rtf/content"; got != want {
+				t.Fatalf("request URI = %q, want %q", got, want)
+			}
+			w.Header().Set("Content-Type", "application/rtf")
+			w.Header().Set("ETag", `"rtf-1"`)
+			_, _ = w.Write([]byte("{\\rtf1 ok}"))
+		}))
+		var out bytes.Buffer
+		result, err := client.DownloadComputeFileToLimited(context.Background(), "session-1", "/tmp/table.rtf", &out, 1024)
+		if err != nil {
+			t.Fatalf("DownloadComputeFileToLimited() error = %v", err)
+		}
+		if out.String() != "{\\rtf1 ok}" || result.BytesWritten != 10 || result.BytesRead != 10 || !result.Complete || result.Integrity != ContentComplete {
+			t.Fatalf("result = %+v out=%q", result, out.String())
+		}
+		if result.ContentType != "application/rtf" || result.ContentLength != 10 || result.ETag != `"rtf-1"` {
+			t.Fatalf("metadata = %+v", result.ContentInfo)
+		}
+	})
+
+	t.Run("over limit writes at most limit and is incomplete", func(t *testing.T) {
+		t.Parallel()
+		client := newComputeFileContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write([]byte("0123456789"))
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+		}))
+		var out bytes.Buffer
+		result, err := client.DownloadComputeFileToLimited(context.Background(), "s", "/tmp/file", &out, 4)
+		if !errors.Is(err, ErrContentTooLarge) {
+			t.Fatalf("error = %v, want ErrContentTooLarge", err)
+		}
+		if out.String() != "0123" || result.BytesWritten != 4 || result.Complete || result.Integrity == ContentComplete {
+			t.Fatalf("result = %+v out=%q", result, out.String())
+		}
+	})
+
+	t.Run("truncated body is incomplete", func(t *testing.T) {
+		t.Parallel()
+		client := newComputeFileContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Fatal("response writer does not support hijacking")
+			}
+			conn, buf, err := hj.Hijack()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = fmt.Fprint(buf, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 10\r\n\r\nshort")
+			_ = buf.Flush()
+			_ = conn.Close()
+		}))
+		var out bytes.Buffer
+		result, err := client.DownloadComputeFileToLimited(context.Background(), "s", "/tmp/file", &out, 1024)
+		if !errors.Is(err, ErrContentTruncated) {
+			t.Fatalf("error = %v, want ErrContentTruncated", err)
+		}
+		if out.String() != "short" || result.BytesWritten != 5 || result.Complete || result.Integrity == ContentComplete {
+			t.Fatalf("result = %+v out=%q", result, out.String())
+		}
+	})
+
+	t.Run("writer failure is not complete", func(t *testing.T) {
+		t.Parallel()
+		client := newComputeFileContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write([]byte("0123456789"))
+		}))
+		w := &failingWriter{limit: 3}
+		result, err := client.DownloadComputeFileToLimited(context.Background(), "s", "/tmp/file", w, 1024)
+		if err == nil {
+			t.Fatal("error = nil, want writer failure")
+		}
+		if result.BytesWritten != 3 || result.Complete || result.Integrity == ContentComplete {
+			t.Fatalf("result = %+v, want partial writer failure", result)
+		}
+	})
+
+	t.Run("range rejected before writing", func(t *testing.T) {
+		t.Parallel()
+		client := newComputeFileContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Range", "bytes 0-3/10")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("part"))
+		}))
+		var out bytes.Buffer
+		result, err := client.DownloadComputeFileToLimited(context.Background(), "s", "/tmp/file", &out, 1024)
+		if !errors.Is(err, ErrUnexpectedPartialContent) {
+			t.Fatalf("error = %v, want ErrUnexpectedPartialContent", err)
+		}
+		if out.Len() != 0 || result.BytesWritten != 0 || result.Complete || result.ContentRange == "" {
+			t.Fatalf("result = %+v out=%q", result, out.String())
+		}
+	})
+
+	t.Run("fileref streaming path", func(t *testing.T) {
+		t.Parallel()
+		client := newComputeFileContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if got, want := r.RequestURI, "/compute/sessions/session-1/filerefs/MYREF/content"; got != want {
+				t.Fatalf("request URI = %q, want %q", got, want)
+			}
+			_, _ = w.Write([]byte("ref-data"))
+		}))
+		var out bytes.Buffer
+		result, err := client.DownloadComputeFilerefToLimited(context.Background(), "session-1", "MYREF", &out, 1024)
+		if err != nil || out.String() != "ref-data" || !result.Complete || result.BytesWritten != 8 {
+			t.Fatalf("result = %+v out=%q err=%v", result, out.String(), err)
+		}
+	})
+}
+
+type failingWriter struct {
+	limit int
+	wrote int
+}
+
+func (w *failingWriter) Write(p []byte) (int, error) {
+	if w.wrote >= w.limit {
+		return 0, errors.New("disk full")
+	}
+	remaining := w.limit - w.wrote
+	if len(p) > remaining {
+		n, _ := io.Discard.Write(p[:remaining])
+		w.wrote += n
+		return n, errors.New("disk full")
+	}
+	w.wrote += len(p)
+	return len(p), nil
 }

@@ -106,11 +106,14 @@ func parseJSONInt(raw json.RawMessage) (int, bool) {
 //		...
 //	}
 //
-// ListAll follows a trusted same-origin next link when present. Otherwise it
-// checks count, start, limit, short/empty pages, duplicate pages, and no
-// progress. If completeness cannot be confirmed after yielding some items, it
-// yields an error matching ErrListIncomplete instead of ending successfully.
-// Callers that stop early simply break out of the loop.
+// ListAll follows a trusted same-origin GET next link when present. For
+// recognizable numeric offsets it verifies that each next page starts exactly
+// where the previous page ended (detecting gaps and overlaps), along with
+// count, start, limit, short/empty pages, duplicate pages, and no-progress
+// loops. Opaque cursor links are followed without inventing a start offset. If
+// completeness cannot be confirmed after yielding some items, ListAll yields
+// an error matching ErrListIncomplete instead of ending successfully. Callers
+// that stop early simply break out of the loop.
 func ListAll[T any](ctx context.Context, c *Client, path string, opts ListOptions) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		paging := opts
@@ -120,6 +123,10 @@ func ListAll[T any](ctx context.Context, c *Client, path string, opts ListOption
 		itemsRead := 0
 		lastFingerprint := ""
 		pageNumber := 0
+		expectedStart := paging.Start
+		haveExpectedStart := true
+		previousOffsetKnown := false
+		previousEnd := 0
 
 		yieldIncomplete := func(reason string, cause error) {
 			var zero T
@@ -135,30 +142,21 @@ func ListAll[T any](ctx context.Context, c *Client, path string, opts ListOption
 
 			requestPath := path
 			var query map[string]string
-			requestStart := paging.Start
 			requestLimit := paging.Limit
 			requestKey := fmt.Sprintf("%s|start=%d|limit=%d", path, paging.Start, paging.Limit)
 
 			if nextLink != nil {
 				requestPath = nextLink.String()
 				requestKey = nextLink.String()
-				if linkStart, ok := intQueryValue(nextLink, "start"); ok {
-					requestStart = linkStart
-					paging.Start = linkStart
-				}
 				if linkLimit, ok := intQueryValue(nextLink, "limit"); ok {
 					requestLimit = linkLimit
 					paging.Limit = linkLimit
-				}
-				if visited[requestKey] {
-					yieldIncomplete("next link repeated a previously visited page", nil)
-					return
 				}
 			} else {
 				query = listQuery(paging)
 			}
 			if visited[requestKey] {
-				yieldIncomplete("pagination did not advance to a new page", nil)
+				yieldIncomplete("next link repeated a previously visited page", nil)
 				return
 			}
 			visited[requestKey] = true
@@ -179,13 +177,30 @@ func ListAll[T any](ctx context.Context, c *Client, path string, opts ListOption
 			page := wire.ListResponse
 			pageNumber++
 
-			responseStart := requestStart
+			pageStart := 0
+			pageOffsetKnown := false
 			if wire.startPresent {
-				if wire.start != requestStart {
-					yieldIncomplete(fmt.Sprintf("response start %d does not match requested start %d", wire.start, requestStart), nil)
+				if haveExpectedStart && wire.start != expectedStart {
+					yieldIncomplete(fmt.Sprintf("response start %d does not match expected start %d", wire.start, expectedStart), nil)
 					return
 				}
-				responseStart = wire.start
+				if !haveExpectedStart && previousOffsetKnown && wire.start != previousEnd {
+					yieldIncomplete(fmt.Sprintf("response start %d does not continue previous page ending at %d", wire.start, previousEnd), nil)
+					return
+				}
+				pageStart = wire.start
+				pageOffsetKnown = true
+			} else if haveExpectedStart {
+				pageStart = expectedStart
+				pageOffsetKnown = true
+			}
+			if pageOffsetKnown && pageStart < 0 {
+				yieldIncomplete("response reported a negative start", nil)
+				return
+			}
+			if pageOffsetKnown && previousOffsetKnown && pageStart != previousEnd {
+				yieldIncomplete(fmt.Sprintf("page starts at %d after previous page ended at %d", pageStart, previousEnd), nil)
+				return
 			}
 			if wire.countPresent && wire.count < 0 {
 				yieldIncomplete("response reported a negative count", nil)
@@ -222,102 +237,166 @@ func ListAll[T any](ctx context.Context, c *Client, path string, opts ListOption
 				itemsRead++
 			}
 
+			pageEnd := pageStart + len(page.Items)
+			if pageOffsetKnown {
+				previousOffsetKnown = true
+				previousEnd = pageEnd
+			} else {
+				previousOffsetKnown = false
+			}
+
 			next, linkErr := collectionNextLink(c, currentURL, page.Links)
 			if linkErr != nil {
 				yieldIncomplete("invalid next link", linkErr)
 				return
 			}
-
-			// Determine the next request or confirm completion.
-			if wire.countPresent {
-				consumed := responseStart + len(page.Items)
-				if consumed > wire.count {
-					yieldIncomplete(fmt.Sprintf("response produced %d items, exceeding reported count %d", consumed, wire.count), nil)
-					return
-				}
-				if consumed == wire.count {
-					return
-				}
-				// count says more items remain.
-				if len(page.Items) == 0 {
-					if next != nil {
-						if !prepareNextLink(next, responseStart, &paging) {
-							yieldIncomplete("empty page next link did not advance", nil)
-							return
-						}
-						nextLink = next
-						if currentURL == nil {
-							currentURL, _ = c.Resolve(path)
-						}
-						currentURL = resolvedCopy(next)
-						continue
-					}
-					yieldIncomplete(fmt.Sprintf("empty page at offset %d before reported count %d", responseStart, wire.count), nil)
-					return
-				}
-				if next != nil {
-					if !prepareNextLink(next, responseStart, &paging) {
-						yieldIncomplete("next link did not advance past the current page", nil)
+			nextHasStart := false
+			nextStart := 0
+			if next != nil {
+				if parsed, ok := intQueryValue(next, "start"); ok {
+					nextHasStart = true
+					nextStart = parsed
+					if nextStart < 0 {
+						yieldIncomplete("next link reported a negative start", nil)
 						return
 					}
-					nextLink = next
-					if currentURL == nil {
-						currentURL, _ = c.Resolve(path)
+					if pageOffsetKnown && nextStart != pageEnd {
+						if nextStart > pageEnd {
+							yieldIncomplete(fmt.Sprintf("next link start %d leaves a gap after page ending at %d", nextStart, pageEnd), nil)
+						} else {
+							yieldIncomplete(fmt.Sprintf("next link start %d overlaps page ending at %d", nextStart, pageEnd), nil)
+						}
+						return
 					}
-					currentURL = resolvedCopy(next)
-					continue
-				}
-				nextStart := responseStart + len(page.Items)
-				if nextStart <= responseStart {
-					yieldIncomplete("pagination made no progress", nil)
-					return
-				}
-				paging.Start = nextStart
-				if effectiveLimit > 0 {
-					paging.Limit = effectiveLimit
-				}
-				nextLink = nil
-				continue
-			}
-
-			// Count was not supplied.
-			if len(page.Items) == 0 {
-				if next != nil {
-					if !prepareNextLink(next, responseStart, &paging) {
+					if len(page.Items) == 0 && pageOffsetKnown && nextStart <= pageStart {
 						yieldIncomplete("empty page next link did not advance", nil)
 						return
 					}
-					nextLink = next
-					if currentURL == nil {
-						currentURL, _ = c.Resolve(path)
-					}
-					currentURL = resolvedCopy(next)
-					continue
 				}
-				return
 			}
-			if next != nil {
-				if !prepareNextLink(next, responseStart, &paging) {
-					yieldIncomplete("next link did not advance past the current page", nil)
-					return
-				}
+
+			setNext := func() {
 				nextLink = next
 				if currentURL == nil {
 					currentURL, _ = c.Resolve(path)
 				}
 				currentURL = resolvedCopy(next)
+				if nextHasStart {
+					expectedStart = nextStart
+					haveExpectedStart = true
+					paging.Start = nextStart
+				} else {
+					// Opaque cursor: follow the server link as-is without inventing
+					// a numeric start offset.
+					haveExpectedStart = false
+				}
+			}
+
+			if wire.countPresent {
+				if pageOffsetKnown {
+					if pageEnd > wire.count {
+						yieldIncomplete(fmt.Sprintf("response produced %d items through offset %d, exceeding reported count %d", itemsRead, pageEnd, wire.count), nil)
+						return
+					}
+					if pageEnd == wire.count {
+						if next != nil {
+							yieldIncomplete("reported count is exhausted but a next link is present", nil)
+							return
+						}
+						return
+					}
+					if len(page.Items) == 0 {
+						if next != nil && !nextHasStart {
+							setNext()
+							continue
+						}
+						yieldIncomplete(fmt.Sprintf("empty page at offset %d before reported count %d", pageStart, wire.count), nil)
+						return
+					}
+					if next != nil {
+						setNext()
+						continue
+					}
+					nextOffset := pageEnd
+					if nextOffset <= pageStart {
+						yieldIncomplete("pagination made no progress", nil)
+						return
+					}
+					paging.Start = nextOffset
+					expectedStart = nextOffset
+					haveExpectedStart = true
+					if effectiveLimit > 0 {
+						paging.Limit = effectiveLimit
+					}
+					nextLink = nil
+					continue
+				}
+
+				// Opaque cursor pages do not expose a trustworthy numeric offset.
+				read := int64(itemsRead)
+				count := int64(wire.count)
+				if read > count {
+					yieldIncomplete(fmt.Sprintf("received %d items, exceeding reported count %d", read, count), nil)
+					return
+				}
+				if len(page.Items) == 0 {
+					if next != nil {
+						if nextHasStart {
+							yieldIncomplete("empty opaque page next link regressed to a numeric start", nil)
+							return
+						}
+						setNext()
+						continue
+					}
+					if read == count {
+						return
+					}
+					yieldIncomplete(fmt.Sprintf("empty page before reported count %d", count), nil)
+					return
+				}
+				if read == count {
+					if next != nil {
+						yieldIncomplete("reported count is exhausted but a next link is present", nil)
+						return
+					}
+					return
+				}
+				if next != nil {
+					setNext()
+					continue
+				}
+				yieldIncomplete(fmt.Sprintf("received %d items without a next link before reported count %d", read, count), nil)
+				return
+			}
+
+			// Count was not supplied.
+			if len(page.Items) == 0 {
+				if next != nil {
+					setNext()
+					continue
+				}
+				return
+			}
+			if next != nil {
+				setNext()
 				continue
 			}
-			if effectiveLimit > 0 && len(page.Items) >= effectiveLimit {
-				nextStart := responseStart + len(page.Items)
-				if nextStart <= responseStart {
+			if pageOffsetKnown && effectiveLimit > 0 && len(page.Items) >= effectiveLimit {
+				nextOffset := pageEnd
+				if nextOffset <= pageStart {
 					yieldIncomplete("pagination made no progress", nil)
 					return
 				}
-				paging.Start = nextStart
+				paging.Start = nextOffset
+				expectedStart = nextOffset
+				haveExpectedStart = true
 				paging.Limit = effectiveLimit
 				nextLink = nil
 				continue
+			}
+			if !pageOffsetKnown {
+				yieldIncomplete("last opaque-cursor page has no reported count; completeness cannot be proven", nil)
+				return
 			}
 			yieldIncomplete("short page without a reported count or trusted next link", nil)
 			return
@@ -378,20 +457,6 @@ func collectionNextLink(c *Client, current *url.URL, links []Link) (*url.URL, er
 		return c.Resolve(href)
 	}
 	return nil, nil
-}
-
-func prepareNextLink(next *url.URL, currentStart int, paging *ListOptions) bool {
-	if nextStart, ok := intQueryValue(next, "start"); ok {
-		if nextStart <= currentStart {
-			return false
-		}
-		paging.Start = nextStart
-		return true
-	}
-	// Without an explicit start parameter, require the link URI to differ from
-	// the current page; the loop also tracks visited URLs.
-	paging.Start = currentStart
-	return true
 }
 
 func resolvedCopy(u *url.URL) *url.URL {

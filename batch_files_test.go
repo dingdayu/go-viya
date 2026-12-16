@@ -2,6 +2,7 @@ package viya
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -243,4 +244,48 @@ func TestUploadBatchFile(t *testing.T) {
 	if err := client.UploadBatchFile(t.Context(), "fs 1", "program.sas", []byte("program")); err != nil {
 		t.Fatalf("UploadBatchFile() error = %v", err)
 	}
+}
+
+func TestDownloadBatchFileToLimitedIntegrityMetadata(t *testing.T) {
+	t.Parallel()
+	t.Run("complete", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/pdf")
+			w.Header().Set("ETag", `"pdf-1"`)
+			_, _ = w.Write([]byte("abcdef"))
+		}))
+		defer server.Close()
+		u, _ := url.Parse(server.URL)
+		client := NewClient(t.Context(), WithBaseURL(u))
+		var out bytes.Buffer
+		result, err := client.DownloadBatchFileToLimited(t.Context(), "fs", "file.pdf", &out, 6)
+		if err != nil {
+			t.Fatalf("DownloadBatchFileToLimited() error = %v", err)
+		}
+		if out.String() != "abcdef" || result.BytesWritten != 6 || !result.Complete || result.Integrity != ContentComplete || result.ETag != `"pdf-1"` {
+			t.Fatalf("result = %+v out=%q", result, out.String())
+		}
+	})
+
+	t.Run("over limit sentinel", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("abcdef"))
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+		}))
+		defer server.Close()
+		u, _ := url.Parse(server.URL)
+		client := NewClient(t.Context(), WithBaseURL(u))
+		var out bytes.Buffer
+		result, err := client.DownloadBatchFileToLimited(t.Context(), "fs", "file.pdf", &out, 3)
+		if !errors.Is(err, ErrContentTooLarge) {
+			t.Fatalf("error = %v, want ErrContentTooLarge", err)
+		}
+		if out.Len() != 3 || result.BytesWritten != 3 || result.Complete {
+			t.Fatalf("result = %+v out=%q", result, out.String())
+		}
+	})
 }

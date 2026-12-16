@@ -198,7 +198,7 @@ Current implemented areas include:
   - List, create, inspect, and delete batch file sets.
   - List, inspect, download, and upload files in batch file sets.
   - List, create, inspect, delete, cancel, wait for, and retrieve state/output for batch jobs.
-  - Submit versioned v1/v2 requests with explicit Batch media types, local validation, and typed submission receipts; never auto-retry job creation.
+  - Submit versioned v1/v2 requests with explicit Batch media types, strict validation on the versioned entry, legacy compatibility on `CreateBatchJob`, and typed submission receipts; never auto-retry job creation.
   - Send STDIN to running batch jobs.
   - List, inspect, and delete reusable batch servers.
 - Compute:
@@ -206,7 +206,7 @@ Current implemented areas include:
   - List, create, inspect, cancel, and delete compute sessions.
   - List, create, inspect, cancel, delete, and retrieve state for compute jobs.
   - Retrieve compute job log and listing output as collections or plain text.
-  - Read session file/directory properties, fileref metadata, and bounded file/fileref content without a local mount (documented/mock-verified; deployment permissions still apply).
+  - Read session file/directory properties, fileref metadata, and bounded or streamed file/fileref content without a local mount (documented/mock-verified; deployment permissions still apply).
 - CAS:
   - Load CAS library tables to memory.
   - Unload CAS library tables from memory.
@@ -216,7 +216,7 @@ Current implemented areas include:
 - Files:
   - List, inspect, upload, stream, and download SAS Viya Files Service files.
 - Job Execution:
-  - Submit SAS code as an asynchronous Job Execution job.
+  - Submit SAS code or a persisted job request as an asynchronous Job Execution job, with optional typed receipts.
   - List, inspect, cancel, and retrieve logs for Job Execution jobs.
   - Read logs with bounded size, media-type/length/byte metadata, and explicit completeness; reject HTML login pages, error documents, partial responses, and truncation.
 - Reports:

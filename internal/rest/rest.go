@@ -202,10 +202,13 @@ func (c *Client) Do(ctx context.Context, in Request) (*Response, error) {
 	}
 
 	resp, err := req.Execute(in.Method, in.Path)
-	if err != nil {
-		return nil, err
+	if resp != nil {
+		if err != nil {
+			return &Response{Response: resp}, err
+		}
+		return &Response{Response: resp}, nil
 	}
-	return &Response{Response: resp}, nil
+	return nil, err
 }
 
 // Timeout returns the effective request timeout.

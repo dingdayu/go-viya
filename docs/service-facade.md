@@ -61,13 +61,13 @@ Planned method names:
 | `Batch.Servers` | `List`, `Get`, `Delete` |
 | `Compute.Contexts` | `List`, `Get` |
 | `Compute.Sessions` | `Create`, `List`, `Get`, `Delete`, `State`, `SetState`, `Cancel` |
-| `Compute.Jobs` | `Create`, `List`, `Get`, `Delete`, `State`, `SetState`, `Cancel`, `Wait`, `Log`, `LogText`, `Listing`, `ListingText` |
-| `Compute.Files` | `Properties`, `Fileref`, `FileContent`, `FilerefContent` |
+| `Compute.Jobs` | `Create`, `CreateWithReceipt`, `List`, `Get`, `Delete`, `State`, `SetState`, `Cancel`, `Wait`, `Log`, `LogText`, `Listing`, `ListingText` |
+| `Compute.Files` | `Properties`, `Fileref`, `FileContent`, `FilerefContent`, `DownloadFileToLimited`, `DownloadFilerefToLimited` |
 | `CAS.Servers` | `List` |
 | `CAS.Libs` | `List`, `Get` |
 | `CAS.Tables` | `List`, `Get`, `Columns`, `Rows`, `Load`, `Unload`, `Promote`, `UploadCSV`, `UploadCSVFromReader` |
 | `Files` | `List`, `Get`, `Upload`, `UploadFromReader`, `Download`, `DownloadTo`, `Open` |
-| `JobExecution` | `List`, `Get`, `Submit`, `SubmitWithReceipt`, `Cancel`, `Log`, `LogInfo`, `LogBounded` |
+| `JobExecution` | `List`, `Get`, `Submit`, `SubmitWithReceipt`, `SubmitRequest`, `SubmitRequestWithReceipt`, `Cancel`, `Log`, `LogInfo`, `LogBounded` |
 | `Reports` | `List`, `Get`, `Image` |
 | `Models.Projects` | `List`, `Get`, `Create`, `Run` |
 | `Models.Registered` | `List` |

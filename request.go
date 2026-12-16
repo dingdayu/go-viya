@@ -96,6 +96,22 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*rest.Re
 
 	resp, err := c.rest.Do(ctx, req)
 	if err != nil {
+		if resp != nil && resp.RawResponse != nil && !resp.IsStatusSuccess() {
+			apiErr := newAPIError(operation, resp)
+			span.RecordError(apiErr.spanError())
+			span.SetStatus(codes.Error, apiErr.Summary())
+			if c.logger != nil {
+				attrs := []any{"operation", operation, "status", apiErr.StatusCode}
+				if apiErr.Code != "" {
+					attrs = append(attrs, "code", apiErr.Code)
+				}
+				if apiErr.RequestID != "" {
+					attrs = append(attrs, "request_id", apiErr.RequestID)
+				}
+				c.logger.DebugContext(ctx, "viya request failed", attrs...)
+			}
+			return resp, apiErr
+		}
 		safeErr := transportSpanError(operation, err)
 		span.RecordError(safeErr)
 		span.SetStatus(codes.Error, operation)
@@ -105,7 +121,7 @@ func (c *Client) do(ctx context.Context, operation string, in apiCall) (*rest.Re
 				"error", safeErr.Error(),
 			)
 		}
-		return nil, fmt.Errorf("viya: %s: %w", operation, err)
+		return resp, fmt.Errorf("viya: %s: %w", operation, err)
 	}
 
 	span.SetAttributes(

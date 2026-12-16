@@ -3,11 +3,10 @@ package viya
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/dingdayu/go-viya/internal/rest"
@@ -88,6 +87,9 @@ func (c *Client) DownloadBatchFile(ctx context.Context, fileSetId string, fileNa
 	}
 	content, err = io.ReadAll(resp.Body)
 	if err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, fmt.Errorf("%w: failed to read batch file content: %w", ErrContentTruncated, err)
+		}
 		return nil, fmt.Errorf("failed to read batch file content: %w", err)
 	}
 
@@ -99,6 +101,11 @@ type BatchFileDownload struct {
 	ContentType   string
 	ContentLength int64
 	BytesWritten  int64
+	ETag          string
+	ContentRange  string
+	StatusCode    int
+	Complete      bool
+	Integrity     ContentIntegrity
 }
 
 // DownloadBatchFileToLimited streams a file into w with a local byte bound.
@@ -121,32 +128,40 @@ func (c *Client) DownloadBatchFileToLimited(ctx context.Context, fileSetId strin
 		return result, err
 	}
 	defer resp.Body.Close()
+	result.StatusCode = resp.StatusCode()
+	result.ETag = resp.Header().Get("ETag")
+	result.ContentRange = resp.Header().Get("Content-Range")
+	result.Integrity = ContentPartial
 	if err := requireFullBatchFile(resp, fileName); err != nil {
 		return result, err
 	}
 	result.ContentType = resp.Header().Get("Content-Type")
-	result.ContentLength = -1
-	if raw := strings.TrimSpace(resp.Header().Get("Content-Length")); raw != "" {
-		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
-			result.ContentLength = parsed
-		}
-	}
-	if result.ContentType != "" && strings.Contains(strings.ToLower(result.ContentType), "text/html") {
-		return result, fmt.Errorf("batch file %q returned an HTML response instead of file content", fileName)
+	result.ContentLength = parseContentLength(resp.Header().Get("Content-Length"))
+	if isHTMLMediaType(result.ContentType) {
+		return result, fmt.Errorf("%w: batch file %q returned an HTML response instead of file content", ErrUnexpectedContent, fileName)
 	}
 	if maxBytes > 0 {
 		w = &limitedWriter{writer: w, remaining: maxBytes}
 	}
 	result.BytesWritten, err = io.Copy(w, resp.Body)
 	if err != nil {
-		return result, fmt.Errorf("failed to copy batch file content: %w", err)
+		switch {
+		case maxBytes > 0 && result.BytesWritten >= maxBytes:
+			return result, fmt.Errorf("%w: batch file %q exceeds the %d byte local limit", ErrContentTooLarge, fileName, maxBytes)
+		case errors.Is(err, io.ErrUnexpectedEOF):
+			return result, fmt.Errorf("%w: batch file %q: %w", ErrContentTruncated, fileName, err)
+		default:
+			return result, fmt.Errorf("failed to copy batch file content: %w", err)
+		}
 	}
 	if maxBytes > 0 && result.BytesWritten > maxBytes {
-		return result, fmt.Errorf("batch file %q exceeds the %d byte local limit", fileName, maxBytes)
+		return result, fmt.Errorf("%w: batch file %q exceeds the %d byte local limit", ErrContentTooLarge, fileName, maxBytes)
 	}
 	if result.ContentLength >= 0 && result.BytesWritten != result.ContentLength {
-		return result, fmt.Errorf("batch file %q is truncated: received %d of %d bytes", fileName, result.BytesWritten, result.ContentLength)
+		return result, fmt.Errorf("%w: batch file %q received %d of %d bytes", ErrContentTruncated, fileName, result.BytesWritten, result.ContentLength)
 	}
+	result.Complete = true
+	result.Integrity = ContentComplete
 	return result, nil
 }
 
@@ -154,7 +169,7 @@ func requireFullBatchFile(resp *rest.Response, fileName string) error {
 	// These requests never ask for a byte range. An unsolicited Content-Range
 	// cannot prove completeness, even if the body matches its Content-Length.
 	if resp.StatusCode() == http.StatusPartialContent || len(resp.Header().Values("Content-Range")) != 0 {
-		return fmt.Errorf("batch file %q returned partial content (HTTP %d)", fileName, resp.StatusCode())
+		return fmt.Errorf("%w: batch file %q returned partial content (HTTP %d)", ErrUnexpectedPartialContent, fileName, resp.StatusCode())
 	}
 	return nil
 }

@@ -53,18 +53,40 @@ func (c *Client) GetJobExecutionRequests(ctx context.Context, opts ListOptions) 
 
 // SubmitJobExecutionRequest submits the persisted job request identified by
 // jobRequestID. The official operation is createJobRequestJob and the body must
-// be empty. Use SubmitJobExecutionCode for ad hoc inline code.
+// be empty. Use SubmitJobExecutionCode for ad hoc inline code. The submission
+// is never retried automatically.
 func (c *Client) SubmitJobExecutionRequest(ctx context.Context, jobRequestID string) (resp JobExecutionJob, err error) {
 	if err := requireNonEmpty("jobRequestID", jobRequestID); err != nil {
 		return resp, err
 	}
 	_, err = c.do(ctx, "SubmitJobExecutionRequest", apiCall{
-		method: http.MethodPost,
-		path:   c.apiPath("/jobExecution/jobRequests/%s/jobs", jobRequestID),
-		accept: AcceptJSONError,
-		result: &resp,
+		method:  http.MethodPost,
+		path:    c.apiPath("/jobExecution/jobRequests/%s/jobs", jobRequestID),
+		accept:  AcceptJSONError,
+		result:  &resp,
+		noRetry: true,
 	})
 	return resp, err
+}
+
+// SubmitJobExecutionRequestWithReceipt submits a persisted job request and
+// returns a typed receipt distinguishing local validation failure, explicit 4xx
+// rejection (408 is unknown), acceptance, and an unknown result. It never
+// retries the POST.
+func (c *Client) SubmitJobExecutionRequestWithReceipt(ctx context.Context, jobRequestID string) (receipt JobExecutionSubmitReceipt, err error) {
+	if strings.TrimSpace(jobRequestID) == "" {
+		receipt.Outcome = SubmissionNotSent
+		return receipt, &InvalidParameterError{Parameter: "jobRequestID", Reason: "must not be empty"}
+	}
+	var job JobExecutionJob
+	httpResp, callErr := c.do(ctx, "SubmitJobExecutionRequestWithReceipt", apiCall{
+		method:  http.MethodPost,
+		path:    c.apiPath("/jobExecution/jobRequests/%s/jobs", jobRequestID),
+		accept:  AcceptJSONError,
+		result:  &job,
+		noRetry: true,
+	})
+	return c.finishJobExecutionReceipt("SubmitJobExecutionRequestWithReceipt", job, httpResp, callErr)
 }
 
 // WaitJobExecutionJob polls a Job Execution job until it reaches a terminal

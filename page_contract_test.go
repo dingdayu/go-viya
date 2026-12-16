@@ -292,3 +292,108 @@ func TestListAllComputePathShortPageContinues(t *testing.T) {
 		t.Fatalf("ids = %v, err = %v", ids, iterErr)
 	}
 }
+
+func TestListAllDetectsNextLinkGapAndOverlap(t *testing.T) {
+	t.Parallel()
+	t.Run("gap reproduced count5 start0 item1 next start4", func(t *testing.T) {
+		t.Parallel()
+		var calls atomic.Int32
+		client := newPageContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("start") == "" {
+				_, _ = w.Write([]byte(`{"count":5,"start":0,"limit":2,"items":[{"id":"job-1"}],"links":[{"rel":"next","method":"GET","href":"/batch/jobs?start=4&limit=2"}]}`))
+				return
+			}
+			t.Fatalf("gap must be rejected before requesting offset %q", r.URL.RawQuery)
+		}))
+		ids, err := collectBatchIDs(t, ListAll[BatchJob](context.Background(), client, "/batch/jobs", ListOptions{Limit: 2}))
+		if strings.Join(ids, ",") != "job-1" {
+			t.Fatalf("ids = %v, want first item before gap error", ids)
+		}
+		if !errors.Is(err, ErrListIncomplete) {
+			t.Fatalf("error = %v, want ErrListIncomplete", err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("calls = %d, want 1", calls.Load())
+		}
+	})
+
+	t.Run("overlap", func(t *testing.T) {
+		t.Parallel()
+		var calls atomic.Int32
+		client := newPageContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"count":5,"start":0,"limit":2,"items":[{"id":"job-1"},{"id":"job-2"}],"links":[{"rel":"next","method":"GET","href":"/batch/jobs?start=1&limit=2"}]}`))
+		}))
+		ids, err := collectBatchIDs(t, ListAll[BatchJob](context.Background(), client, "/batch/jobs", ListOptions{Limit: 2}))
+		if strings.Join(ids, ",") != "job-1,job-2" {
+			t.Fatalf("ids = %v", ids)
+		}
+		if !errors.Is(err, ErrListIncomplete) {
+			t.Fatalf("error = %v, want ErrListIncomplete", err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("calls = %d, want 1", calls.Load())
+		}
+	})
+}
+
+func TestListAllDetectsCountAndNextContradiction(t *testing.T) {
+	t.Parallel()
+	client := newPageContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"count":2,"start":0,"limit":2,"items":[{"id":"job-1"},{"id":"job-2"}],"links":[{"rel":"next","method":"GET","href":"/batch/jobs?start=2&limit=2"}]}`))
+	}))
+	ids, err := collectBatchIDs(t, ListAll[BatchJob](context.Background(), client, "/batch/jobs", ListOptions{Limit: 2}))
+	if strings.Join(ids, ",") != "job-1,job-2" || !errors.Is(err, ErrListIncomplete) {
+		t.Fatalf("ids = %v, err = %v, want partial rejection of count/next conflict", ids, err)
+	}
+}
+
+func TestListAllOpaqueCursorDoesNotGuessOffset(t *testing.T) {
+	t.Parallel()
+	t.Run("valid opaque cursor", func(t *testing.T) {
+		t.Parallel()
+		var queries []string
+		client := newPageContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			queries = append(queries, r.URL.RawQuery)
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("cursor") == "" {
+				_, _ = w.Write([]byte(`{"count":2,"items":[{"id":"job-1"}],"links":[{"rel":"next","method":"GET","href":"/batch/jobs?cursor=opaque-page-2"}]}`))
+				return
+			}
+			if r.URL.Query().Get("cursor") != "opaque-page-2" {
+				t.Fatalf("cursor query = %q", r.URL.RawQuery)
+			}
+			if r.URL.Query().Get("start") != "" || r.URL.Query().Get("limit") != "" {
+				t.Fatalf("opaque cursor request must not guess start/limit: %q", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"count":2,"items":[{"id":"job-2"}]}`))
+		}))
+		ids, err := collectBatchIDs(t, ListAll[BatchJob](context.Background(), client, "/batch/jobs", ListOptions{Limit: 2}))
+		if err != nil || strings.Join(ids, ",") != "job-1,job-2" {
+			t.Fatalf("ids = %v, err = %v", ids, err)
+		}
+		if len(queries) != 2 || strings.Contains(queries[1], "start=") {
+			t.Fatalf("queries = %v", queries)
+		}
+	})
+
+	t.Run("opaque cursor without count cannot prove completeness", func(t *testing.T) {
+		t.Parallel()
+		client := newPageContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("cursor") == "" {
+				_, _ = w.Write([]byte(`{"items":[{"id":"job-1"}],"links":[{"rel":"next","method":"GET","href":"/batch/jobs?cursor=opaque-page-2"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"items":[{"id":"job-2"}]}`))
+		}))
+		ids, err := collectBatchIDs(t, ListAll[BatchJob](context.Background(), client, "/batch/jobs", ListOptions{Limit: 2}))
+		if strings.Join(ids, ",") != "job-1,job-2" || !errors.Is(err, ErrListIncomplete) {
+			t.Fatalf("ids = %v, err = %v, want partial result error", ids, err)
+		}
+	})
+}

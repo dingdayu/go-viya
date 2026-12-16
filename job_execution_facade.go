@@ -27,6 +27,16 @@ func (s *JobExecutionService) SubmitWithReceipt(ctx context.Context, req SubmitJ
 	return s.c.SubmitJobExecutionCodeWithReceipt(ctx, req)
 }
 
+// SubmitRequest submits a persisted Job Execution request.
+func (s *JobExecutionService) SubmitRequest(ctx context.Context, jobRequestID string) (JobExecutionJob, error) {
+	return s.c.SubmitJobExecutionRequest(ctx, jobRequestID)
+}
+
+// SubmitRequestWithReceipt submits a persisted Job Execution request and returns a typed receipt.
+func (s *JobExecutionService) SubmitRequestWithReceipt(ctx context.Context, jobRequestID string) (JobExecutionSubmitReceipt, error) {
+	return s.c.SubmitJobExecutionRequestWithReceipt(ctx, jobRequestID)
+}
+
 // Cancel cancels a Job Execution job.
 func (s *JobExecutionService) Cancel(ctx context.Context, jobID string) error {
 	return s.c.CancelJobExecutionJob(ctx, jobID)

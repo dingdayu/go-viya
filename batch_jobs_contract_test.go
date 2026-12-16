@@ -78,6 +78,37 @@ func TestCreateBatchJobV1PreservesLegacyJSONContentType(t *testing.T) {
 	}
 }
 
+func TestCreateBatchJobLegacyAcceptsV1WithOutputFields(t *testing.T) {
+	t.Parallel()
+	client := newBatchContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+			t.Fatalf("Content-Type = %q, want legacy application/json", got)
+		}
+		var body SubmitBatchJobRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		if body.Version != 1 || body.LogFile != "program.log" || body.ListFile != "program.lst" || body.OutputDir != "/pod/output" {
+			t.Fatalf("body = %+v, want legacy v1 payload with output fields", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"job-legacy","state":"pending"}`))
+	}))
+
+	req := validBatchJobRequest(1)
+	req.LogFile = "program.log"
+	req.ListFile = "program.lst"
+	req.OutputDir = "/pod/output"
+	job, err := client.CreateBatchJob(context.Background(), req)
+	if err != nil {
+		t.Fatalf("CreateBatchJob() error = %v, want legacy compatibility", err)
+	}
+	if job.ID != "job-legacy" {
+		t.Fatalf("job.ID = %q, want job-legacy", job.ID)
+	}
+}
+
 func TestCreateBatchJobV2UsesVersionedMediaTypeAndFields(t *testing.T) {
 	t.Parallel()
 	client := newBatchContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -172,16 +203,18 @@ func TestCreateBatchJobRejectsInvalidRequestsBeforeSending(t *testing.T) {
 			}
 			req := validBatchJobRequest(2)
 			tc.mutate(&req)
-			if _, err := client.CreateBatchJob(context.Background(), req); err == nil {
-				t.Fatal("CreateBatchJob() error = nil, want validation error")
+			if _, err := client.CreateBatchJobVersioned(context.Background(), req); err == nil {
+				t.Fatal("CreateBatchJobVersioned() error = nil, want validation error")
 			} else {
 				var paramErr *InvalidParameterError
 				if !errors.As(err, &paramErr) {
 					t.Fatalf("error = %T %v, want *InvalidParameterError", err, err)
 				}
 			}
-			if _, err := client.CreateBatchJobWithReceipt(context.Background(), req); err == nil {
+			if receipt, err := client.CreateBatchJobWithReceipt(context.Background(), req); err == nil {
 				t.Fatal("CreateBatchJobWithReceipt() error = nil, want validation error")
+			} else if receipt.Outcome != SubmissionNotSent {
+				t.Fatalf("receipt.Outcome = %q, want not_sent", receipt.Outcome)
 			}
 			if calls.Load() != 0 {
 				t.Fatalf("requests = %d, want 0 for invalid request", calls.Load())
@@ -272,6 +305,28 @@ func TestCreateBatchJobWithReceiptRejectedAndUnknown(t *testing.T) {
 		}
 		if receipt.Outcome != SubmissionUnknown || receipt.RequestID != "req-empty" || receipt.StatusCode != http.StatusCreated {
 			t.Fatalf("receipt = %+v, want unknown", receipt)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("calls = %d, want 1 (no retry)", calls.Load())
+		}
+	})
+
+	t.Run("408 request timeout is unknown and not retried", func(t *testing.T) {
+		t.Parallel()
+		var calls atomic.Int32
+		client := newBatchContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", AcceptSASError)
+			w.Header().Set("X-Request-ID", "req-timeout")
+			w.WriteHeader(http.StatusRequestTimeout)
+			_, _ = w.Write([]byte(`{"message":"timed out"}`))
+		}))
+		receipt, err := client.CreateBatchJobWithReceipt(context.Background(), validBatchJobRequest(2))
+		if err == nil {
+			t.Fatal("error = nil, want timeout API error")
+		}
+		if receipt.Outcome != SubmissionUnknown || receipt.StatusCode != http.StatusRequestTimeout || receipt.RequestID != "req-timeout" {
+			t.Fatalf("receipt = %+v, want unknown on 408", receipt)
 		}
 		if calls.Load() != 1 {
 			t.Fatalf("calls = %d, want 1 (no retry)", calls.Load())

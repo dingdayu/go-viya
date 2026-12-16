@@ -27,9 +27,10 @@ SAS batch job request media types:
 | --- | --- | --- |
 | Version 1 | `ContentTypeBatchJobRequestV1` (`application/vnd.sas.batch.job.request.sas.batch+json;version=1`) | `fileSetId`, `launcherOptions`, `sasProgramName`, `version` plus base options |
 | Version 2 | `ContentTypeBatchJobRequestV2` (`application/vnd.sas.batch.job.request.sas.batch+json;version=2`) | Version 1 fields plus `logFile`, `listFile`, `outputDir` |
-| Legacy v1 call | `application/json` | Version 1 fields; preserved for existing `CreateBatchJob` callers |
+| Legacy v1 call | `application/json` | Version 1 fields; preserved for existing `CreateBatchJob` callers, including historical Version 1 requests with `logFile`/`listFile`/`outputDir` |
 
-Rules enforced before any HTTP request:
+Strict rules enforced before any HTTP request by `CreateBatchJobVersioned`
+and `CreateBatchJobWithReceipt` (and by `SubmitBatchJobRequest.Validate`):
 
 - `version` must be `1` or `2`.
 - `fileSetId`, `launcherOptions.batchContextId`, and `sasProgramName` must be
@@ -38,23 +39,45 @@ Rules enforced before any HTTP request:
 - `logFile`, `listFile`, and `outputDir` require version 2.
 - Documented length limits are checked locally.
 
-API entry points:
+API entry points and compatibility:
 
-- `CreateBatchJob(ctx, req)`: keeps the existing `application/json` wire for
-  version 1 and sends `ContentTypeBatchJobRequestV2` for version 2. Never
-  retries the submission.
-- `CreateBatchJobVersioned(ctx, req)`: always sends the explicit versioned
-  request media type (`v1` or `v2`). Never retries.
-- `CreateBatchJobWithReceipt(ctx, req)`: always sends the explicit versioned
-  media type and returns `BatchJobReceipt` with outcome (`succeeded`,
-  `rejected`, `unknown`, `not_sent`), returned job ID, validated same-origin
-  `Location`, request tracking ID, HTTP status, and the decoded job. A transport
-  failure, missing resource ID, or ambiguous 5xx result is `unknown`; callers
-  must not assume the job was not created. Submission is not guaranteed to be
-  idempotent or "exactly once".
-- `SubmitJobExecutionCodeWithReceipt(ctx, req)` applies the same typed-receipt
-  and no-retry contract to Job Execution code submission
-  (`JobExecutionSubmitReceipt`).
+- `CreateBatchJob(ctx, req)`: legacy compatibility entry. Version 1 keeps the
+  established `application/json` wire and does not apply the newer strict
+  v1/v2 field-combination check, so older CLI calls using `Version: 1` with
+  `LogFile`/`ListFile`/`OutputDir` still reach the service exactly as before.
+  Version 2 sends `ContentTypeBatchJobRequestV2`. Never retries.
+- `CreateBatchJobVersioned(ctx, req)`: strict explicit versioned path using
+  `ContentTypeBatchJobRequestV1` or `ContentTypeBatchJobRequestV2`. Rejects
+  invalid field/version combinations locally before sending. Never retries.
+- `CreateBatchJobWithReceipt(ctx, req)`: strict explicit versioned path plus
+  `BatchJobReceipt` with outcome (`succeeded`/`SubmissionAccepted`, `rejected`,
+  `unknown`, `not_sent`), returned job ID, validated same-origin `Location`,
+  request tracking ID, HTTP status, and the decoded job.
+- `SubmitJobExecutionCodeWithReceipt(ctx, req)` and
+  `SubmitJobExecutionRequestWithReceipt(ctx, jobRequestID)` apply the same
+  typed-receipt and no-retry contract to Job Execution inline-code and persisted
+  job-request submissions (`JobExecutionSubmitReceipt`).
+- `CreateComputeJobWithReceipt(ctx, sessionID, req)` applies the same contract to
+  Compute job creation (`ComputeJobReceipt`).
+- Existing APIs (`CreateBatchJob`, `SubmitJobExecutionCode`,
+  `SubmitJobExecutionRequest`, `CreateComputeJob`) remain available and also do
+  not retry non-idempotent POST submissions.
+- Local validation returns `not_sent`. Explicit 4xx responses are `rejected`,
+  except HTTP 408 which is `unknown`. Transport errors/timeouts, lost responses,
+  ambiguous 5xx responses, and responses without a verifiable resource ID are
+  `unknown`. Submission is not guaranteed to be idempotent or "exactly once".
+
+### Compatibility and migration
+
+- Existing v1 callers using `CreateBatchJob(..., {Version: 1, LogFile: ...})`
+  are intentionally not broken: the legacy entry continues to send
+  `application/json` with the supplied fields. No migration is required for
+  those callers.
+- New callers and callers requesting v2 should use `CreateBatchJobVersioned`
+  or `CreateBatchJobWithReceipt`. Those strict entries enforce the v1/v2 schema
+  split and the versioned request media type locally before any HTTP request.
+- There is no silent fallback from strict v2 rejection to v1 or another backend,
+  and no automatic resubmission after an unknown outcome.
 
 ### Program source and pod path boundary
 
@@ -62,15 +85,33 @@ API entry points:
   `fileSetId` is always required. An empty `fileSetId` is never used as a
   fallback, and an absolute `sasProgramName` is not interpreted as a NAS or pod
   path.
-- `logFile` and `listFile` (version 2+): file name and optional path written by
-  the Batch server pod. A full path requires the job to create/access that path
-  inside the Batch server pod. A bare name follows `outputDir` when supplied, or
-  is uploaded to the file set.
-- `outputDir` (version 2+): directory inside the Batch server pod used for job
-  output. The default remains uploading output to the file set.
+- `logFile` and `listFile` (version 2+) specify where the service should write
+  that artifact:
+
+  | Configuration | Service-side target |
+  | --- | --- |
+  | Not set | No explicit remote log/list path is requested. Do not assume a
+  client-readable log exists in the file set; read the job record and list the
+  file set separately to discover what the deployment produced. |
+  | Bare file name | If `outputDir` is set, the file goes under `outputDir` in
+  the Batch server pod. Without `outputDir`, it is uploaded to the file set. |
+  | Absolute path | Path inside the Batch server pod. The job needs permission
+  to create/access it there; it is not automatically uploaded to the file set. |
+
+- `outputDir` (version 2+) therefore changes the destination of bare `logFile`
+  and `listFile` names. It is a directory inside the Batch server pod; the
+  default remains uploading output to the file set.
+- `logFile` is a server write instruction, not a client download selector.
+  Fetching the job (`GetBatchJobInfo`) and downloading a file from the file set
+  (`DownloadBatchFile*`) remain independent read operations.
+- A single native `logFile` is not promised to write to both NAS and the file
+  set. Pod/NAS mapping, SAS preambles, log collection policy, and any
+  `--log-nas` style workflow belong to the caller; the SDK adds no `shared:`
+  or NAS environment semantics.
 - These fields do not create a contract for starting a program directly from a
   NAS mount. The SDK makes no automatic fallback between file-set output and pod
-  paths, and does not resubmit a job.
+  paths, does not switch versions/backends after failure, and does not resubmit
+  a job.
 
 Deployment acceptance (not verifiable here):
 
@@ -153,7 +194,17 @@ reads reject unsolicited partial/range responses and truncation, never follow
 redirects, and preserve the returned media type (including `text/html` when it
 is genuinely the file's media type). Missing (404), forbidden (403), and
 unsupported method/media type (405/406/415/501, matching `ErrUnsupported` and
-`IsUnsupported`) remain distinguishable.
+`IsUnsupported`) remain distinguishable. Bounded reads handle `math.MaxInt64`
+without `maxBytes+1` overflow.
+
+For larger TFL outputs that should not be buffered in memory,
+`DownloadComputeFileToLimited` and `DownloadComputeFilerefToLimited` (facade:
+`Compute.Files.DownloadFileToLimited` / `DownloadFilerefToLimited`) stream into an
+`io.Writer` with a local byte limit and return `ComputeFileDownload`. Any
+over-limit, range/partial, truncation, cancellation, or writer failure returns an
+error and leaves `Complete` false; partial writes are never reported as complete.
+The existing bounded byte-slice methods remain available. All file/fileref
+methods are read-only and never create a Compute session or assign a fileref.
 
 Fileref methods only read an existing fileref. Assigning/creating a fileref is a
 separate mutating operation and is intentionally not wrapped as read-only.
@@ -174,8 +225,13 @@ local mock contract tests only. Deployment acceptance (not verifiable here):
 - uses a reported total `count` to continue short pages and stop at a verified
   final page;
 - honors a server-reduced page `limit` without treating it as truncation;
-- checks explicit `start` offsets, empty pages before the reported count,
-  duplicate consecutive pages, repeated next links, and no-progress loops;
+- checks explicit numeric offsets against the actual consumed interval: a next
+  `start` greater than `previous start + len(items)` is a gap and a smaller value
+  is an overlap; both return an incomplete-listing error;
+- follows opaque cursor links without inventing `start`/`limit` parameters, and
+  returns an incomplete-listing error when completeness cannot be proven;
+- checks empty pages before the reported count, duplicate consecutive pages,
+  count/next contradictions, repeated next links, and no-progress loops;
 - returns `IncompleteListError` matching `ErrListIncomplete` after any items
   already yielded when completeness cannot be confirmed (for example a short
   page with neither count nor next link);

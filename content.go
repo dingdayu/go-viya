@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"strconv"
@@ -82,7 +83,11 @@ func readBoundedContent(resp *rest.Response, maxBytes int64) ([]byte, ContentInf
 		return nil, info, fmt.Errorf("%w: response length %d exceeds limit %d", ErrContentTooLarge, info.ContentLength, maxBytes)
 	}
 
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	reader := io.Reader(resp.Body)
+	if maxBytes < math.MaxInt64 {
+		reader = io.LimitReader(resp.Body, maxBytes+1)
+	}
+	body, readErr := io.ReadAll(reader)
 	info.BytesRead = int64(len(body))
 	if readErr != nil {
 		switch {
@@ -105,6 +110,85 @@ func readBoundedContent(resp *rest.Response, maxBytes int64) ([]byte, ContentInf
 	info.Complete = true
 	info.Integrity = ContentComplete
 	return body, info, nil
+}
+
+// streamBoundedContent copies at most maxBytes from a successful content
+// response into w and returns wire metadata plus the number of bytes written.
+// On any error the caller must treat result.Complete as false. It closes Body.
+func streamBoundedContent(resp *rest.Response, w io.Writer, maxBytes int64) (ContentInfo, int64, error) {
+	info := ContentInfo{
+		ContentType:   resp.Header().Get("Content-Type"),
+		ContentLength: parseContentLength(resp.Header().Get("Content-Length")),
+		ContentRange:  resp.Header().Get("Content-Range"),
+		ETag:          resp.Header().Get("ETag"),
+		StatusCode:    resp.StatusCode(),
+		Integrity:     ContentPartial,
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode() == http.StatusPartialContent || len(resp.Header().Values("Content-Range")) != 0 {
+		return info, 0, fmt.Errorf("%w: HTTP %d Content-Range %q", ErrUnexpectedPartialContent, resp.StatusCode(), info.ContentRange)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return info, 0, fmt.Errorf("%w: HTTP %d", ErrUnexpectedContent, resp.StatusCode())
+	}
+	if maxBytes <= 0 {
+		return info, 0, &InvalidParameterError{Parameter: "maxBytes", Reason: "must be greater than zero"}
+	}
+	if info.ContentLength >= 0 && info.ContentLength > maxBytes {
+		return info, 0, fmt.Errorf("%w: response length %d exceeds limit %d", ErrContentTooLarge, info.ContentLength, maxBytes)
+	}
+
+	buf := make([]byte, 32*1024)
+	var written int64
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			info.BytesRead += int64(n)
+			remaining := maxBytes - written
+			if int64(n) > remaining {
+				if remaining > 0 {
+					nWritten, writeErr := w.Write(buf[:remaining])
+					written += int64(nWritten)
+					if writeErr != nil {
+						return info, written, fmt.Errorf("failed to write content: %w", writeErr)
+					}
+					if nWritten != int(remaining) {
+						return info, written, fmt.Errorf("failed to write content: %w", io.ErrShortWrite)
+					}
+				}
+				return info, written, fmt.Errorf("%w: more than %d bytes", ErrContentTooLarge, maxBytes)
+			}
+			nWritten, writeErr := w.Write(buf[:n])
+			written += int64(nWritten)
+			if writeErr != nil {
+				return info, written, fmt.Errorf("failed to write content: %w", writeErr)
+			}
+			if nWritten != n {
+				return info, written, fmt.Errorf("failed to write content: %w", io.ErrShortWrite)
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			switch {
+			case errors.Is(readErr, context.Canceled), errors.Is(readErr, context.DeadlineExceeded):
+				return info, written, readErr
+			case errors.Is(readErr, io.ErrUnexpectedEOF):
+				return info, written, fmt.Errorf("%w: %w", ErrContentTruncated, readErr)
+			default:
+				return info, written, fmt.Errorf("failed to read content: %w", readErr)
+			}
+		}
+	}
+	if info.ContentLength >= 0 && written != info.ContentLength {
+		return info, written, fmt.Errorf("%w: received %d of %d bytes", ErrContentTruncated, written, info.ContentLength)
+	}
+	info.BytesRead = written
+	info.Complete = true
+	info.Integrity = ContentComplete
+	return info, written, nil
 }
 
 func parseContentLength(raw string) int64 {

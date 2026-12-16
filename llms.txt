@@ -29,9 +29,9 @@ This repository is intentionally narrow in scope: it is not a generated client f
 - Auth failure sentinel: `ErrViyaAuthFailed`
 - Error handling: `APIError`, `AsAPIError`, `IsNotFound`, `IsConflict`, `IsUnauthorized`, `IsForbidden`, `IsRateLimited`, `IsServerError`, `IsUnsupported`, `ErrUnsafeLink`, `ErrContentTooLarge`, `ErrContentTruncated`, `ErrUnexpectedPartialContent`, `ErrUnexpectedContent`, `ErrUnsupported`
 - Collections and waiting: `ListOptions`, `ListAll`, `ErrListIncomplete`, `IncompleteListError`, `WaitBatchJobCompleted`, `WaitComputeJobCompleted`
-- Streaming and bounded reads: `OpenFile`, `DownloadFileTo`, `OpenBatchFile`, `DownloadBatchFileTo`, `DownloadBatchFileToLimited`, `GetJobExecutionJobLogInfoBounded`, `GetComputeFileContentBounded`, `GetComputeFilerefContentBounded`
-- Batch and Job Execution submissions: `CreateBatchJob`, `CreateBatchJobVersioned`, `CreateBatchJobWithReceipt`, `BatchJobReceipt`, `SubmitJobExecutionCodeWithReceipt`, `JobExecutionSubmitReceipt`, `SubmissionOutcome`
-- Compute session files: `GetComputeFileProperties`, `GetComputeFilerefInfo`, `GetComputeFileContentBounded`, `GetComputeFilerefContentBounded`
+- Streaming and bounded reads: `OpenFile`, `DownloadFileTo`, `OpenBatchFile`, `DownloadBatchFileTo`, `DownloadBatchFileToLimited`, `GetJobExecutionJobLogInfoBounded`, `GetComputeFileContentBounded`, `GetComputeFilerefContentBounded`, `DownloadComputeFileToLimited`, `DownloadComputeFilerefToLimited`
+- Batch and Job Execution submissions: `CreateBatchJob`, `CreateBatchJobVersioned`, `CreateBatchJobWithReceipt`, `BatchJobReceipt`, `SubmitJobExecutionCodeWithReceipt`, `SubmitJobExecutionRequestWithReceipt`, `JobExecutionSubmitReceipt`, `CreateComputeJobWithReceipt`, `ComputeJobReceipt`, `SubmissionOutcome`
+- Compute session files: `GetComputeFileProperties`, `GetComputeFilerefInfo`, `GetComputeFileContentBounded`, `GetComputeFilerefContentBounded`, `DownloadComputeFileToLimited`, `DownloadComputeFilerefToLimited`
 - REST contract notes and deployment acceptance: `docs/rest-contracts.md`
 - Conditional updates: `WithIfMatch`
 

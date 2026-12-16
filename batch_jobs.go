@@ -110,9 +110,11 @@ const (
 // the job access to that pod filesystem. They do not enable starting a program
 // directly from a NAS mount.
 //
-// CreateBatchJob keeps the legacy application/json wire for version 1 and uses
-// the versioned media type for version 2. Use CreateBatchJobVersioned when the
-// caller wants an explicit v1 or v2 request media type in every request.
+// CreateBatchJob is the legacy compatibility entry point: it preserves the
+// established application/json wire for version 1 requests, including callers
+// that historically supplied LogFile/ListFile/OutputDir with Version 1. Version
+// 2 requests use the versioned v2 media type. Use CreateBatchJobVersioned or
+// CreateBatchJobWithReceipt for the strict v1/v2 validation path.
 type SubmitBatchJobRequest struct {
 	FileSetID       string          `json:"fileSetId"`
 	LauncherOptions LauncherOptions `json:"launcherOptions"`
@@ -186,18 +188,22 @@ func (r SubmitBatchJobRequest) Validate() error {
 	return nil
 }
 
-func (r SubmitBatchJobRequest) requestContentType(forceVersioned bool) (string, error) {
+func (r SubmitBatchJobRequest) strictRequestContentType() (string, error) {
 	if err := r.Validate(); err != nil {
 		return "", err
 	}
 	if r.Version == BatchJobRequestVersion2 {
 		return ContentTypeBatchJobRequestV2, nil
 	}
-	if forceVersioned {
-		return ContentTypeBatchJobRequestV1, nil
+	return ContentTypeBatchJobRequestV1, nil
+}
+
+func (r SubmitBatchJobRequest) legacyRequestContentType() string {
+	if r.Version == BatchJobRequestVersion2 {
+		return ContentTypeBatchJobRequestV2
 	}
 	// Preserve the established v1 application/json wire path for existing callers.
-	return "", nil
+	return ""
 }
 
 // LauncherOptions configures how SAS Viya Batch launches a job.
@@ -213,8 +219,11 @@ type LauncherOptions struct {
 type SubmissionOutcome string
 
 const (
-	// SubmissionSucceeded means the server returned a created resource with an ID.
+	// SubmissionSucceeded means the server accepted the request and returned a
+	// created resource with an ID.
 	SubmissionSucceeded SubmissionOutcome = "succeeded"
+	// SubmissionAccepted is an alias for SubmissionSucceeded.
+	SubmissionAccepted = SubmissionSucceeded
 	// SubmissionRejected means the server explicitly rejected the request (4xx).
 	SubmissionRejected SubmissionOutcome = "rejected"
 	// SubmissionUnknown means the request may or may not have been applied. Callers
@@ -242,27 +251,47 @@ type BatchJobReceipt struct {
 // req.FileSetID should identify a file set that contains the SAS program named
 // by req.SASProgramName and any related input files.
 //
-// For version 1 requests this method preserves the existing application/json
-// request media type. For version 2 requests it sends
-// ContentTypeBatchJobRequestV2. Use CreateBatchJobVersioned to always send the
-// explicit versioned request media type. A submission is never retried
-// automatically.
+// CreateBatchJob is the legacy compatibility entry point. Version 1 keeps the
+// existing application/json request media type and does not apply the newer
+// strict v1/v2 field-combination validation, so older callers that sent
+// Version 1 together with LogFile/ListFile/OutputDir continue to work. Version
+// 2 uses ContentTypeBatchJobRequestV2. Use CreateBatchJobVersioned or
+// CreateBatchJobWithReceipt for the strict versioned submission path. A
+// submission is never retried automatically.
 func (c *Client) CreateBatchJob(ctx context.Context, req SubmitBatchJobRequest) (resp BatchJob, err error) {
-	resp, _, err = c.createBatchJob(ctx, "CreateBatchJob", req, false)
+	resp, _, err = c.createBatchJobLegacy(ctx, "CreateBatchJob", req)
 	return resp, err
 }
 
-// CreateBatchJobVersioned submits a SAS Viya Batch job with an explicit
-// versioned request media type:
-// ContentTypeBatchJobRequestV1 or ContentTypeBatchJobRequestV2.
+// CreateBatchJobVersioned submits a SAS Viya Batch job through the strict
+// versioned path with ContentTypeBatchJobRequestV1 or
+// ContentTypeBatchJobRequestV2. It rejects invalid field/version combinations
+// before sending a request.
 func (c *Client) CreateBatchJobVersioned(ctx context.Context, req SubmitBatchJobRequest) (resp BatchJob, err error) {
-	resp, _, err = c.createBatchJob(ctx, "CreateBatchJobVersioned", req, true)
+	resp, _, err = c.createBatchJobStrict(ctx, "CreateBatchJobVersioned", req)
 	return resp, err
 }
 
-func (c *Client) createBatchJob(ctx context.Context, operation string, req SubmitBatchJobRequest, forceVersioned bool) (BatchJob, *rest.Response, error) {
+func (c *Client) createBatchJobLegacy(ctx context.Context, operation string, req SubmitBatchJobRequest) (BatchJob, *rest.Response, error) {
 	var resp BatchJob
-	contentType, err := req.requestContentType(forceVersioned)
+	httpResp, err := c.do(ctx, operation, apiCall{
+		method:      http.MethodPost,
+		path:        "/batch/jobs",
+		accept:      AcceptBatchJob,
+		body:        req,
+		contentType: req.legacyRequestContentType(),
+		result:      &resp,
+		noRetry:     true,
+	})
+	if err != nil {
+		return resp, httpResp, err
+	}
+	return resp, httpResp, nil
+}
+
+func (c *Client) createBatchJobStrict(ctx context.Context, operation string, req SubmitBatchJobRequest) (BatchJob, *rest.Response, error) {
+	var resp BatchJob
+	contentType, err := req.strictRequestContentType()
 	if err != nil {
 		return resp, nil, fmt.Errorf("viya: %s: %w", operation, err)
 	}
@@ -286,7 +315,7 @@ func (c *Client) createBatchJob(ctx context.Context, operation string, req Submi
 // success, explicit rejection, and an unknown result. It never retries the POST.
 func (c *Client) CreateBatchJobWithReceipt(ctx context.Context, req SubmitBatchJobRequest) (receipt BatchJobReceipt, err error) {
 	receipt.Outcome = SubmissionNotSent
-	contentType, validationErr := req.requestContentType(true)
+	contentType, validationErr := req.strictRequestContentType()
 	if validationErr != nil {
 		return receipt, fmt.Errorf("viya: CreateBatchJobWithReceipt: %w", validationErr)
 	}
@@ -303,16 +332,14 @@ func (c *Client) CreateBatchJobWithReceipt(ctx context.Context, req SubmitBatchJ
 		noRetry:     true,
 	})
 	if callErr != nil {
+		receipt.Outcome = classifySubmissionError(callErr)
 		if apiErr, ok := AsAPIError(callErr); ok {
 			receipt.StatusCode = apiErr.StatusCode
 			receipt.RequestID = apiErr.RequestID
-			if apiErr.StatusCode >= http.StatusBadRequest && apiErr.StatusCode < http.StatusInternalServerError {
-				receipt.Outcome = SubmissionRejected
-			} else {
-				receipt.Outcome = SubmissionUnknown
-			}
-		} else {
-			receipt.Outcome = SubmissionUnknown
+		} else if httpResp != nil {
+			receipt.StatusCode = httpResp.StatusCode()
+			receipt.RequestID = responseRequestID(httpResp.Header())
+			receipt.Location = validatedReceiptLocation(c, httpResp.Header().Get("Location"))
 		}
 		return receipt, callErr
 	}
@@ -329,6 +356,21 @@ func (c *Client) CreateBatchJobWithReceipt(ctx context.Context, req SubmitBatchJ
 	}
 	receipt.Outcome = SubmissionSucceeded
 	return receipt, nil
+}
+
+func classifySubmissionError(err error) SubmissionOutcome {
+	if apiErr, ok := AsAPIError(err); ok {
+		if apiErr.StatusCode == http.StatusRequestTimeout {
+			return SubmissionUnknown
+		}
+		if apiErr.StatusCode >= http.StatusBadRequest && apiErr.StatusCode < http.StatusInternalServerError {
+			return SubmissionRejected
+		}
+		return SubmissionUnknown
+	}
+	// Transport errors, timeouts, lost responses, and malformed successful
+	// responses may have reached the server and cannot be confirmed.
+	return SubmissionUnknown
 }
 
 func validatedReceiptLocation(c *Client, location string) string {

@@ -2,6 +2,7 @@ package viya
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -171,6 +172,77 @@ func (c *Client) GetComputeFilerefContentBounded(ctx context.Context, sessionID 
 	content, info, err := readBoundedContent(httpResp, maxBytes)
 	resp.Content = content
 	resp.ContentInfo = info
+	return resp, err
+}
+
+// ComputeFileDownload describes one streamed Compute file content read.
+// Complete is true only after the full response was written and verified.
+type ComputeFileDownload struct {
+	ContentInfo
+	BytesWritten int64
+}
+
+// DownloadComputeFileToLimited streams a Compute session file into w with a
+// local byte limit. It is suitable for larger TFL outputs that should not be
+// buffered in memory. Partial writes, over-limit responses, truncation, and
+// unsolicited range responses return an error and leave Complete false.
+func (c *Client) DownloadComputeFileToLimited(ctx context.Context, sessionID string, filePath string, w io.Writer, maxBytes int64) (resp ComputeFileDownload, err error) {
+	if err := requireNonEmpty("sessionID", sessionID); err != nil {
+		return resp, err
+	}
+	if err := requireNonEmpty("filePath", filePath); err != nil {
+		return resp, err
+	}
+	if maxBytes <= 0 {
+		return resp, &InvalidParameterError{Parameter: "maxBytes", Reason: "must be greater than zero"}
+	}
+
+	httpResp, err := c.do(ctx, "DownloadComputeFileToLimited", apiCall{
+		method:     http.MethodGet,
+		path:       c.apiPath("/compute/sessions/%s/files/%s/content", sessionID, computeFileSystemPath(filePath)),
+		accept:     AcceptAnyError,
+		rawBody:    true,
+		noRedirect: true,
+	})
+	if err != nil {
+		return resp, err
+	}
+	info, written, err := streamBoundedContent(httpResp, w, maxBytes)
+	resp.ContentInfo = info
+	resp.BytesWritten = written
+	return resp, err
+}
+
+// DownloadComputeFilerefToLimited streams content from an existing fileref into
+// w with a local byte limit. It is read-only and never assigns, replaces, or
+// deletes a fileref.
+func (c *Client) DownloadComputeFilerefToLimited(ctx context.Context, sessionID string, fileref string, w io.Writer, maxBytes int64) (resp ComputeFileDownload, err error) {
+	if err := requireNonEmpty("sessionID", sessionID); err != nil {
+		return resp, err
+	}
+	if err := requireNonEmpty("fileref", fileref); err != nil {
+		return resp, err
+	}
+	if utf8.RuneCountInString(fileref) > 8 {
+		return resp, &InvalidParameterError{Parameter: "fileref", Reason: "must not exceed 8 characters"}
+	}
+	if maxBytes <= 0 {
+		return resp, &InvalidParameterError{Parameter: "maxBytes", Reason: "must be greater than zero"}
+	}
+
+	httpResp, err := c.do(ctx, "DownloadComputeFilerefToLimited", apiCall{
+		method:     http.MethodGet,
+		path:       c.apiPath("/compute/sessions/%s/filerefs/%s/content", sessionID, fileref),
+		accept:     AcceptAnyError,
+		rawBody:    true,
+		noRedirect: true,
+	})
+	if err != nil {
+		return resp, err
+	}
+	info, written, err := streamBoundedContent(httpResp, w, maxBytes)
+	resp.ContentInfo = info
+	resp.BytesWritten = written
 	return resp, err
 }
 

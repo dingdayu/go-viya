@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -408,5 +409,31 @@ func TestGetJobExecutionJobLogInfoOldMethodRejectsHTML(t *testing.T) {
 	}))
 	if _, err := client.GetJobExecutionJobLogInfo(context.Background(), "job-1"); !errors.Is(err, ErrUnexpectedContent) {
 		t.Fatalf("GetJobExecutionJobLogInfo() error = %v, want ErrUnexpectedContent", err)
+	}
+}
+
+func TestJobLogBoundedMaxInt64WithoutContentLength(t *testing.T) {
+	t.Parallel()
+	client := newLogContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/jobExecution/jobs/job-1":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"job-1","state":"completed","logLocation":"/files/files/log-1"}`))
+		case "/files/files/log-1/content":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("NOTE: max int"))
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.RequestURI)
+		}
+	}))
+	info, err := client.GetJobExecutionJobLogInfoBounded(context.Background(), "job-1", math.MaxInt64)
+	if err != nil {
+		t.Fatalf("GetJobExecutionJobLogInfoBounded() error = %v", err)
+	}
+	if !info.Available || !info.Complete || info.Content != "NOTE: max int" || info.BytesRead != int64(len("NOTE: max int")) || info.ContentLength != -1 {
+		t.Fatalf("info = %+v", info)
 	}
 }
