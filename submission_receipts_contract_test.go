@@ -60,7 +60,6 @@ func TestSubmitJobExecutionRequestWithReceiptContract(t *testing.T) {
 			{"408 timeout unknown", http.StatusRequestTimeout, `{"message":"timeout"}`, SubmissionUnknown, true, http.StatusRequestTimeout},
 			{"503 unavailable unknown", http.StatusServiceUnavailable, `{"message":"down"}`, SubmissionUnknown, true, http.StatusServiceUnavailable},
 		} {
-			tc := tc
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				var calls atomic.Int32
@@ -296,7 +295,7 @@ func TestSubmissionOutcomeAcceptedAlias(t *testing.T) {
 	if SubmissionAccepted != SubmissionSucceeded {
 		t.Fatal("SubmissionAccepted must alias SubmissionSucceeded")
 	}
-	var _ SubmissionOutcome = SubmissionUnknown
+	var _ = SubmissionUnknown
 }
 
 func TestSubmissionReceiptMalformedSuccessAndTimeoutAreUnknown(t *testing.T) {

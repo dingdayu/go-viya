@@ -64,6 +64,8 @@ type JobExecutionJob struct {
 // JobExecutionLogStatus classifies the outcome of a Job Execution log lookup.
 type JobExecutionLogStatus string
 
+// JobLogAvailable and the other JobExecutionLogStatus values classify Job
+// Execution log lookup outcomes.
 const (
 	JobLogAvailable          JobExecutionLogStatus = "available"
 	JobLogEmpty              JobExecutionLogStatus = "empty"
