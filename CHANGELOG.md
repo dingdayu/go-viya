@@ -49,6 +49,23 @@ This project follows [Semantic Versioning](https://semver.org/).
 * add tests for UploadFile, GetComputeJobsList, GetIdentitiesUsers, GetConfiguration
 * add t.Helper() to test helpers
 
+## [1.2.0](https://github.com/dingdayu/go-viya/compare/v1.1.0...v1.2.0) (2026-12-16)
+
+
+### Features
+
+* add versioned REST contracts and bounded content reads ([a4a64bb](https://github.com/dingdayu/go-viya/commit/a4a64bb4db091656e74698d0116fba3f13ab1266))
+
+
+### Bug Fixes
+
+* harden batch submission, receipts, pagination, and bounded reads ([905da42](https://github.com/dingdayu/go-viya/commit/905da420b2b8c24c9fa90d3ab0b4e28e83264d55))
+
+
+### Miscellaneous Chores
+
+* resolve golangci-lint findings ([2cae291](https://github.com/dingdayu/go-viya/commit/2cae291fb28d8901421004773ad4c31658245f6e))
+
 ## [1.1.0](https://github.com/dingdayu/go-viya/compare/v1.0.0...v1.1.0) (2026-12-15)
 
 
