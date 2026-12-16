@@ -492,3 +492,95 @@ func (w *failingWriter) Write(p []byte) (int, error) {
 	w.wrote += len(p)
 	return len(p), nil
 }
+
+func TestComputeFilePropertiesPreservesParentNameAndFullPathDeployments(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		body       string
+		wantPath   string
+		wantName   string
+		wantExpand string
+	}{
+		{
+			name:       "parent directory plus file name",
+			body:       `{"version":1,"isDirectory":false,"readOnly":true,"name":"report.pdf","path":"/pubdata/demo/out","size":12}`,
+			wantPath:   "/pubdata/demo/out",
+			wantName:   "report.pdf",
+			wantExpand: "true",
+		},
+		{
+			name:       "complete file path",
+			body:       `{"version":1,"isDirectory":false,"readOnly":true,"name":"report.pdf","path":"/pubdata/demo/out/report.pdf","size":12}`,
+			wantPath:   "/pubdata/demo/out/report.pdf",
+			wantName:   "report.pdf",
+			wantExpand: "true",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			client := newComputeFileContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.URL.Query().Get("expandPath"); got != tc.wantExpand {
+					t.Fatalf("expandPath = %q, want %q", got, tc.wantExpand)
+				}
+				if got, want := r.RequestURI, "/compute/sessions/s1/files/~fs~pubdata~fs~demo~fs~out~fs~report.pdf?expandPath=true"; got != want {
+					t.Fatalf("request URI = %q, want %q", got, want)
+				}
+				w.Header().Set("Content-Type", "application/vnd.sas.compute.file.properties+json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			props, err := client.GetComputeFileProperties(context.Background(), "s1", "/pubdata/demo/out/report.pdf", ComputeFilePropertiesOptions{ExpandPath: true})
+			if err != nil {
+				t.Fatalf("GetComputeFileProperties() error = %v", err)
+			}
+			if props.Path != tc.wantPath || props.Name != tc.wantName || props.Size != 12 || props.IsDirectory || !props.ReadOnly {
+				t.Fatalf("props = %+v", props)
+			}
+		})
+	}
+}
+
+func TestComputeFileContentBoundedWorksForParentNameAndFullPathProperties(t *testing.T) {
+	t.Parallel()
+	content := []byte("%PDF-1.4\nstartxref\n0\n%%EOF\n")
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"parent-name", `{"version":1,"isDirectory":false,"name":"report.pdf","path":"/pubdata/demo/out","size":27}`},
+		{"full-path", `{"version":1,"isDirectory":false,"name":"report.pdf","path":"/pubdata/demo/out/report.pdf","size":27}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			requests := 0
+			client := newComputeFileContractClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/content"):
+					w.Header().Set("Content-Type", "application/pdf")
+					_, _ = w.Write(content)
+				default:
+					w.Header().Set("Content-Type", "application/vnd.sas.compute.file.properties+json")
+					_, _ = w.Write([]byte(tc.body))
+				}
+			}))
+			props, err := client.GetComputeFileProperties(context.Background(), "s1", "/pubdata/demo/out/report.pdf")
+			if err != nil {
+				t.Fatalf("properties error = %v", err)
+			}
+			if props.Path != "/pubdata/demo/out" && props.Path != "/pubdata/demo/out/report.pdf" {
+				t.Fatalf("props = %+v", props)
+			}
+			read, err := client.GetComputeFileContentBounded(context.Background(), "s1", "/pubdata/demo/out/report.pdf", 1024)
+			if err != nil {
+				t.Fatalf("content error = %v", err)
+			}
+			if !read.Complete || string(read.Content) != string(content) || read.BytesRead != int64(len(content)) {
+				t.Fatalf("content = %+v", read)
+			}
+			if requests != 2 {
+				t.Fatalf("requests = %d, want 2", requests)
+			}
+		})
+	}
+}

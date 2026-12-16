@@ -14,7 +14,10 @@ import (
 
 // ComputeFileProperties describes a file or directory exposed by a Compute
 // session filesystem endpoint. Paths are session filesystem paths, not host
-// paths on the machine running this client.
+// paths on the machine running this client. Deployments differ in how Path and
+// Name are populated: Path may be the complete file path, or it may be the
+// parent directory while Name is the single file name (expandPath does not
+// change that representation). Both raw fields are preserved as returned.
 type ComputeFileProperties struct {
 	Version           int       `json:"version"`
 	IsDirectory       bool      `json:"isDirectory"`
